@@ -106,7 +106,7 @@ class TenantInspectionService
 
             $propertiesCount = Property::where('tenant_id', $tenantId)->count();
             $staffCount = User::where('tenant_id', $tenantId)->count();
-            $activeStaffCount = User::where('tenant_id', $tenantId)->where('is_active', true)->count();
+            $activeStaffCount = User::where('tenant_id', $tenantId)->where('status', 'active')->count();
             $inactiveStaffCount = $staffCount - $activeStaffCount;
 
             // Enabled features
@@ -181,7 +181,7 @@ class TenantInspectionService
 
         $totalBranches = Property::count();
         $totalUsers = User::count();
-        $activeUsers = User::where('is_active', true)->count();
+        $activeUsers = User::where('status', 'active')->count();
 
         // Plan distribution
         $planDistribution = Tenant::select('plan', DB::raw('count(*) as count'))
@@ -351,7 +351,7 @@ class TenantInspectionService
                     'role' => $u->role,
                     'roles' => $u->roles ?? [],
                     'active_role' => $u->active_role,
-                    'is_active' => (bool) $u->is_active,
+                    'is_active' => $u->status === 'active',
                     'property_id' => $u->property_id,
                     'branch_name' => $u->property?->name ?? 'All Branches',
                     'last_login_at' => $u->last_login_at ? Carbon::parse($u->last_login_at)->format('Y-m-d H:i:s') : null,

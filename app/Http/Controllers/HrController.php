@@ -95,7 +95,7 @@ class HrController extends Controller
                     'salary_minor' => 0,
                     'employment_type' => 'full_time',
                     'hire_date' => Carbon::now()->toDateString(),
-                    'status' => ($u->status === 'active' || ($u->is_active ?? true)) ? 'active' : 'suspended',
+                    'status' => $u->status === 'active' ? 'active' : 'suspended',
                 ]);
             }
         }

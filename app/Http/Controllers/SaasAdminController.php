@@ -387,7 +387,7 @@ class SaasAdminController extends Controller
                 'roles' => is_array($u->roles) ? $u->roles : [$u->role],
                 'tenant_name' => $u->tenant?->name ?? 'Global SaaS Platform',
                 'tenant_id' => $u->tenant_id,
-                'is_active' => (bool) ($u->is_active ?? true),
+                'is_active' => $u->status === 'active',
                 'created_at' => $u->created_at ? $u->created_at->format('d M Y') : 'N/A',
             ]);
 
@@ -1462,11 +1462,11 @@ class SaasAdminController extends Controller
      */
     public function toggleUserStatus(User $user): RedirectResponse
     {
-        $newStatus = ! ($user->is_active ?? true);
-        $user->is_active = $newStatus;
+        $newActive = $user->status !== 'active';
+        $user->status = $newActive ? 'active' : 'inactive';
         $user->save();
 
-        $statusLabel = $newStatus ? 'activated' : 'deactivated';
+        $statusLabel = $newActive ? 'activated' : 'deactivated';
 
         return redirect()->back()->with('success', "User {$user->name} has been {$statusLabel}.");
     }

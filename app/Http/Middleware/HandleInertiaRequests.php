@@ -259,6 +259,7 @@ class HandleInertiaRequests extends Middleware
                     'features' => $tenant->getFeaturesMap(),
                 ] : null,
                 'active_role' => $user?->active_role,
+                'permissions' => $user ? $user->getPermissionsList() : [],
                 'available_roles' => $user ? collect($user->roles_list)
                     ->filter(fn (string $role) => ! $user->isRoleDisabledByTenantFeatures(User::canonicalRole($role)))
                     ->map(fn (string $role) => User::getRoleMetadata($role) + ['assigned' => true])

@@ -10,6 +10,7 @@ if (! function_exists('request_parse_body')) {
 
 use App\Http\Middleware\EnsureCanAccessHr;
 use App\Http\Middleware\EnsureModuleAccess;
+use App\Http\Middleware\EnsurePermission;
 use App\Http\Middleware\EnsureSaasAdmin;
 use App\Http\Middleware\EnsureTenantFeatureEnabled;
 use App\Http\Middleware\EnsureTenantIsolation;
@@ -38,6 +39,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'tenant.feature' => EnsureTenantFeatureEnabled::class,
             'can.hr' => EnsureCanAccessHr::class,
             'module.access' => EnsureModuleAccess::class,
+            'permission' => EnsurePermission::class,
             'saas.admin' => EnsureSaasAdmin::class,
         ]);
     })

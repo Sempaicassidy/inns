@@ -28,6 +28,7 @@ use App\Http\Controllers\RoomTypeController;
 use App\Http\Controllers\SaasAdminController;
 use App\Http\Controllers\TenantInspectionController;
 use App\Http\Controllers\SpreadsheetDataEntryController;
+use App\Http\Controllers\TenantRoleController;
 use App\Http\Controllers\TenantSettingsController;
 use App\Http\Controllers\WhatsAppController;
 use Illuminate\Support\Facades\Route;
@@ -399,6 +400,16 @@ Route::middleware(['auth', 'verified', 'tenant.isolation'])->group(function () {
         Route::post('/settings/tenant/clear-module-data', [TenantSettingsController::class, 'clearModuleData'])->name('tenant.settings.clear-module-data');
         Route::post('/settings/tenant/test-vfd', [TenantSettingsController::class, 'testVfd'])->name('tenant.settings.test-vfd');
     });
+
+    // 14b. Dynamic Staff Roles & Permission Management (RBAC)
+    Route::get('/settings/roles', [TenantRoleController::class, 'index'])->name('tenant.roles.index');
+    Route::post('/settings/roles', [TenantRoleController::class, 'store'])->name('tenant.roles.store');
+    Route::put('/settings/roles/{id}', [TenantRoleController::class, 'update'])->name('tenant.roles.update');
+    Route::post('/settings/roles/{id}/permissions', [TenantRoleController::class, 'syncPermissions'])->name('tenant.roles.permissions');
+    Route::post('/settings/roles/{id}/duplicate', [TenantRoleController::class, 'duplicate'])->name('tenant.roles.duplicate');
+    Route::post('/settings/roles/{id}/toggle', [TenantRoleController::class, 'toggle'])->name('tenant.roles.toggle');
+    Route::post('/settings/roles/{id}/assign-staff', [TenantRoleController::class, 'assignStaff'])->name('tenant.roles.assign-staff');
+    Route::delete('/settings/roles/{id}', [TenantRoleController::class, 'destroy'])->name('tenant.roles.destroy');
 
     // 15. Universal Spreadsheet CSV Data Entry (Importer & Exporter)
     Route::middleware('module.access:data_entry')->group(function () {

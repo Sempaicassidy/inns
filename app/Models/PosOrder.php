@@ -53,6 +53,11 @@ class PosOrder extends Model
         return $query->where('outlet_type', 'grocery');
     }
 
+    public function property(): BelongsTo
+    {
+        return $this->belongsTo(Property::class);
+    }
+
     public function items(): HasMany
     {
         return $this->hasMany(PosOrderItem::class);

@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -115,7 +116,42 @@ class EnsureModuleAccess
 
         $activeRole = $user->active_role;
 
+        $hasDynamicAccess = false;
         if (! in_array($activeRole, $allowed, true)) {
+            $modulePermKey = match ($module) {
+                'accounting' => 'finance',
+                'restaurant_pos' => 'pos',
+                'grocery_pos' => 'grocery',
+                'front_office' => 'frontoffice',
+                'hr_payroll' => 'staff',
+                'executive_reports', 'hotel_reports' => 'reports',
+                default => $module,
+            };
+
+            $hasDynamicAccess = DB::table('role_has_permissions')
+                ->join('roles', 'roles.id', '=', 'role_has_permissions.role_id')
+                ->join('permissions', 'permissions.id', '=', 'role_has_permissions.permission_id')
+                ->where('roles.is_active', true)
+                ->where(function ($q) use ($module, $modulePermKey) {
+                    $q->where('permissions.module', $module)
+                        ->orWhere('permissions.module', $modulePermKey);
+                })
+                ->where(function ($q) use ($user, $activeRole) {
+                    $q->where('roles.slug', $activeRole)
+                        ->orWhereIn('roles.id', function ($sub) use ($user) {
+                            $sub->select('role_id')->from('user_has_roles')->where('user_id', $user->id);
+                        });
+                })
+                ->where(function ($q) use ($user) {
+                    $q->whereNull('roles.tenant_id');
+                    if ($user->tenant_id) {
+                        $q->orWhere('roles.tenant_id', $user->tenant_id);
+                    }
+                })
+                ->exists();
+        }
+
+        if (! in_array($activeRole, $allowed, true) && ! $hasDynamicAccess) {
             Log::warning('module.access.denied', [
                 'tenant_id' => $user->tenant_id,
                 'user_id' => $user->id,

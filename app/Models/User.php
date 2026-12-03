@@ -8,9 +8,11 @@ use Database\Factories\UserFactory;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class User extends Authenticatable implements MustVerifyEmail
@@ -101,6 +103,12 @@ class User extends Authenticatable implements MustVerifyEmail
         return $this->belongsTo(Tenant::class);
     }
 
+    public function dynamicRoles(): BelongsToMany
+    {
+        return $this->belongsToMany(Role::class, 'user_has_roles', 'user_id', 'role_id')
+            ->withPivot('tenant_id');
+    }
+
     /**
      * Get the property currently assigned to this user.
      */
@@ -116,15 +124,29 @@ class User extends Authenticatable implements MustVerifyEmail
      */
     public function getRolesListAttribute(): array
     {
+        $assigned = [];
         if (! empty($this->roles) && is_array($this->roles)) {
-            return array_values(array_unique(array_filter($this->roles)));
+            $assigned = array_values(array_unique(array_filter($this->roles)));
+        } elseif (! empty($this->role)) {
+            $assigned = [$this->role];
+        } else {
+            $assigned = ['general_manager'];
         }
 
-        if (! empty($this->role)) {
-            return [$this->role];
+        // Merge dynamic roles if relation is loaded or exists
+        if ($this->exists) {
+            $dynamicSlugs = DB::table('user_has_roles')
+                ->join('roles', 'roles.id', '=', 'user_has_roles.role_id')
+                ->where('user_has_roles.user_id', $this->id)
+                ->where('roles.is_active', true)
+                ->pluck('roles.slug')
+                ->toArray();
+            if (! empty($dynamicSlugs)) {
+                $assigned = array_values(array_unique(array_merge($assigned, $dynamicSlugs)));
+            }
         }
 
-        return ['general_manager'];
+        return $assigned;
     }
 
     /**
@@ -550,5 +572,146 @@ class User extends Authenticatable implements MustVerifyEmail
     public function sendEmailVerificationNotification(): void
     {
         $this->notify(new TenantVerifyEmailNotification);
+    }
+
+    /**
+     * Check whether user has a specific permission slug.
+     */
+    public function hasPermission(string $permissionSlug): bool
+    {
+        if ($this->isSuperAdmin()) {
+            return true;
+        }
+
+        // Check if permission exists and verify tenant subscription plan features
+        $permission = Permission::where('slug', $permissionSlug)->first();
+        if ($permission && $this->tenant_id) {
+            $tenant = $this->tenant;
+            if ($tenant && ! $this->isModuleEnabledForTenant($permission->module, $tenant)) {
+                return false;
+            }
+        }
+
+        // Active role candidate or all assigned roles
+        $activeRoleSlug = $this->active_role ?: $this->role;
+        $canonicalActive = self::canonicalRole($activeRoleSlug);
+        $roleSlugs = array_values(array_unique(array_filter([
+            $activeRoleSlug,
+            $canonicalActive,
+            ...$this->roles_list,
+        ])));
+
+        $tenantId = $this->tenant_id;
+
+        return DB::table('role_has_permissions')
+            ->join('roles', 'roles.id', '=', 'role_has_permissions.role_id')
+            ->join('permissions', 'permissions.id', '=', 'role_has_permissions.permission_id')
+            ->where('permissions.slug', $permissionSlug)
+            ->where('roles.is_active', true)
+            ->where(function ($q) use ($roleSlugs) {
+                $q->whereIn('roles.slug', $roleSlugs)
+                    ->orWhereIn('roles.id', function ($sub) {
+                        $sub->select('role_id')->from('user_has_roles')->where('user_id', $this->id);
+                    });
+            })
+            ->where(function ($q) use ($tenantId) {
+                $q->whereNull('roles.tenant_id');
+                if ($tenantId) {
+                    $q->orWhere('roles.tenant_id', $tenantId);
+                }
+            })
+            ->exists();
+    }
+
+    /**
+     * Check whether user has at least one permission in an array of slugs.
+     */
+    public function hasAnyPermission(array $permissionSlugs): bool
+    {
+        if ($this->isSuperAdmin()) {
+            return true;
+        }
+
+        foreach ($permissionSlugs as $slug) {
+            if ($this->hasPermission($slug)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Get list of all permission slugs available to this user.
+     */
+    public function getPermissionsList(): array
+    {
+        if ($this->isSuperAdmin()) {
+            return Permission::pluck('slug')->toArray();
+        }
+
+        $activeRoleSlug = $this->active_role ?: $this->role;
+        $canonicalActive = self::canonicalRole($activeRoleSlug);
+        $roleSlugs = array_values(array_unique(array_filter([
+            $activeRoleSlug,
+            $canonicalActive,
+            ...$this->roles_list,
+        ])));
+
+        $tenantId = $this->tenant_id;
+
+        $perms = DB::table('role_has_permissions')
+            ->join('roles', 'roles.id', '=', 'role_has_permissions.role_id')
+            ->join('permissions', 'permissions.id', '=', 'role_has_permissions.permission_id')
+            ->where('roles.is_active', true)
+            ->where(function ($q) use ($roleSlugs) {
+                $q->whereIn('roles.slug', $roleSlugs)
+                    ->orWhereIn('roles.id', function ($sub) {
+                        $sub->select('role_id')->from('user_has_roles')->where('user_id', $this->id);
+                    });
+            })
+            ->where(function ($q) use ($tenantId) {
+                $q->whereNull('roles.tenant_id');
+                if ($tenantId) {
+                    $q->orWhere('roles.tenant_id', $tenantId);
+                }
+            })
+            ->select('permissions.slug', 'permissions.module')
+            ->distinct()
+            ->get();
+
+        $tenant = $this->tenant;
+
+        return $perms->filter(function ($p) use ($tenant) {
+            if (! $tenant) {
+                return true;
+            }
+            return $this->isModuleEnabledForTenant($p->module, $tenant);
+        })->pluck('slug')->values()->toArray();
+    }
+
+    /**
+     * Check if a module is enabled according to the tenant subscription plan.
+     */
+    public function isModuleEnabledForTenant(string $module, Tenant $tenant): bool
+    {
+        $featureKey = match ($module) {
+            'pos' => 'restaurant_pos',
+            'grocery' => 'grocery_pos',
+            'finance' => 'accounting',
+            'staff' => 'hr_payroll',
+            'housekeeping' => 'housekeeping',
+            'maintenance' => 'maintenance',
+            'reservations', 'rooms' => 'reservations',
+            'frontoffice' => 'calendar',
+            'reports' => 'hotel_reports',
+            default => null,
+        };
+
+        if ($featureKey === null) {
+            return true;
+        }
+
+        return $tenant->hasFeature($featureKey);
     }
 }

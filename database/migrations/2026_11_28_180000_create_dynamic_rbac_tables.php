@@ -268,6 +268,15 @@ return new class extends Migration
                 ],
             ],
             [
+                'name' => 'Super / Mini Market Cashier',
+                'slug' => 'grocery_cashier',
+                'description' => 'Supermarket and mini-market retail cashier handling barcode POS sales, inventory, and receipts.',
+                'is_system' => true,
+                'permissions' => [
+                    'grocery.view', 'grocery.sell', 'grocery.inventory',
+                ],
+            ],
+            [
                 'name' => 'Storekeeper & Procurement',
                 'slug' => 'storekeeper',
                 'description' => 'Inventory and warehouse specialist managing hotel consumables, stock, and reorders.',

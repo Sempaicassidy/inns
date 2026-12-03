@@ -234,7 +234,7 @@ export default function AuthenticatedLayout({
         };
     };
 
-    const navDef = getRoleNavigation(activeRole || user?.role);
+    const navDef = getRoleNavigation(activeRole || user?.role, (auth as any)?.permissions);
     const resolvedNav = navDef.navigation.map((def) =>
         def.section
             ? {

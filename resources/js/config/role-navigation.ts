@@ -497,6 +497,18 @@ export const roleNavigation: Record<string, RoleNavigationDef> = {
         ],
     },
 
+    grocery: {
+        role: 'grocery_cashier',
+        label: 'Super / Mini Market Cashier',
+        dashboard: 'grocery.dashboard',
+        navigation: [
+            { name: 'Super Market Dashboard', route: 'grocery.dashboard', icon: 'ShoppingBag', active: ['grocery.dashboard'], feature: 'grocery_pos' },
+            { name: 'Super / Mini Market POS', route: 'grocery.pos', icon: 'ShoppingBag', active: ['grocery.pos'], feature: 'grocery_pos' },
+            { name: 'My Profile & Account', route: 'profile.edit', icon: 'Settings', active: ['profile.*'] },
+            { name: 'Sign Out', icon: 'LogOut', isLogout: true },
+        ],
+    },
+
     housekeeper: {
         role: 'housekeeper',
         label: 'Housekeeping',
@@ -642,8 +654,8 @@ export const ROLE_NAV_KEY_MAP: Record<string, string> = {
     restaurant_cashier: 'pos',
     restaurant_staff: 'pos',
     restaurant_pos: 'pos',
-    grocery_cashier: 'pos',
-    supermarket_cashier: 'pos',
+    grocery_cashier: 'grocery',
+    supermarket_cashier: 'grocery',
     storekeeper: 'storekeeper',
     housekeeper: 'housekeeper',
     housekeeping_supervisor: 'housekeeper',
@@ -653,7 +665,31 @@ export const ROLE_NAV_KEY_MAP: Record<string, string> = {
     security: 'security',
 };
 
-export function getRoleNavigation(role?: string | null): RoleNavigationDef {
-    const key = (role && ROLE_NAV_KEY_MAP[role]) || 'staff';
-    return roleNavigation[key] ?? roleNavigation.staff;
+export function getRoleNavigation(role?: string | null, permissions?: string[]): RoleNavigationDef {
+    if (role && ROLE_NAV_KEY_MAP[role]) {
+        const key = ROLE_NAV_KEY_MAP[role];
+        return roleNavigation[key] ?? roleNavigation.staff;
+    }
+
+    // Dynamic RBAC fallback for custom roles based on assigned permission slugs
+    if (Array.isArray(permissions) && permissions.length > 0) {
+        const hasPrefix = (prefix: string) => permissions.some((p) => p.startsWith(`${prefix}.`));
+        const hasFrontOffice = hasPrefix('frontoffice') || hasPrefix('reservations') || hasPrefix('dashboard');
+        if (!hasFrontOffice) {
+            if (hasPrefix('grocery') && !hasPrefix('pos')) {
+                return roleNavigation.grocery;
+            }
+            if (hasPrefix('pos') && !hasPrefix('grocery')) {
+                return roleNavigation.pos;
+            }
+            if (hasPrefix('housekeeping')) {
+                return roleNavigation.housekeeper;
+            }
+            if (hasPrefix('finance')) {
+                return roleNavigation.accountant;
+            }
+        }
+    }
+
+    return roleNavigation.staff;
 }

@@ -1520,6 +1520,7 @@ class SaasAdminController extends Controller
         }
 
         $user->update($updateData);
+        $user->syncPrimaryRole($validated['role']);
 
         return redirect()->back()->with('success', "User '{$user->name}' updated successfully.");
     }

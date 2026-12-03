@@ -1593,7 +1593,8 @@ export default function HrIndex({
                                                 <option value="receptionist">Front Desk / Receptionist</option>
                                                 <option value="general_manager">General Manager / Admin</option>
                                                 <option value="accountant">Accountant / Finance</option>
-                                                <option value="cashier">POS Cashier</option>
+                                                <option value="cashier">POS Cashier (Restaurant & Bar)</option>
+                                                <option value="grocery_cashier">Super / Mini Market Cashier</option>
                                                 <option value="waiter">Restaurant Waiter</option>
                                                 <option value="chef">Kitchen Chef</option>
                                                 <option value="housekeeper">Housekeeper</option>
@@ -1821,7 +1822,8 @@ export default function HrIndex({
                                             <option value="receptionist">Front Desk / Receptionist</option>
                                             <option value="general_manager">General Manager / Admin</option>
                                             <option value="accountant">Accountant / Finance</option>
-                                            <option value="cashier">POS Cashier</option>
+                                            <option value="cashier">POS Cashier (Restaurant & Bar)</option>
+                                            <option value="grocery_cashier">Super / Mini Market Cashier</option>
                                             <option value="waiter">Restaurant Waiter</option>
                                             <option value="chef">Kitchen Chef</option>
                                             <option value="housekeeper">Housekeeper</option>

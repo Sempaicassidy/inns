@@ -78,7 +78,7 @@ class EnsureModuleAccess
      * allow-list as the middleware. Used to avoid redirect loops when
      * role-based dashboard routing is resolved.
      */
-    public static function roleCanAccessModule(string $module, ?string $role): bool
+    public static function roleCanAccessModule(string $module, ?string $role, ?\App\Models\User $user = null): bool
     {
         if (! $role) {
             return true;
@@ -86,7 +86,53 @@ class EnsureModuleAccess
 
         $allowed = self::MODULE_ROLES[$module] ?? null;
 
-        return $allowed === null || in_array($role, $allowed, true);
+        if ($allowed === null || in_array($role, $allowed, true)) {
+            return true;
+        }
+
+        if ($user !== null) {
+            return self::hasDynamicModuleAccess($module, $user, $role);
+        }
+
+        return false;
+    }
+
+    /**
+     * Check dynamic RBAC tables to determine if the user's active role grants access to a module.
+     */
+    public static function hasDynamicModuleAccess(string $module, \App\Models\User $user, string $activeRole): bool
+    {
+        $modulePermKey = match ($module) {
+            'accounting' => 'finance',
+            'restaurant_pos' => 'pos',
+            'grocery_pos' => 'grocery',
+            'front_office' => 'frontoffice',
+            'hr_payroll' => 'staff',
+            'executive_reports', 'hotel_reports' => 'reports',
+            default => $module,
+        };
+
+        return DB::table('role_has_permissions')
+            ->join('roles', 'roles.id', '=', 'role_has_permissions.role_id')
+            ->join('permissions', 'permissions.id', '=', 'role_has_permissions.permission_id')
+            ->where('roles.is_active', true)
+            ->where(function ($q) use ($module, $modulePermKey) {
+                $q->where('permissions.module', $module)
+                    ->orWhere('permissions.module', $modulePermKey);
+            })
+            ->where(function ($q) use ($user, $activeRole) {
+                $q->where('roles.slug', $activeRole)
+                    ->orWhereIn('roles.id', function ($sub) use ($user) {
+                        $sub->select('role_id')->from('user_has_roles')->where('user_id', $user->id);
+                    });
+            })
+            ->where(function ($q) use ($user) {
+                $q->whereNull('roles.tenant_id');
+                if ($user->tenant_id) {
+                    $q->orWhere('roles.tenant_id', $user->tenant_id);
+                }
+            })
+            ->exists();
     }
 
     /**
@@ -118,37 +164,7 @@ class EnsureModuleAccess
 
         $hasDynamicAccess = false;
         if (! in_array($activeRole, $allowed, true)) {
-            $modulePermKey = match ($module) {
-                'accounting' => 'finance',
-                'restaurant_pos' => 'pos',
-                'grocery_pos' => 'grocery',
-                'front_office' => 'frontoffice',
-                'hr_payroll' => 'staff',
-                'executive_reports', 'hotel_reports' => 'reports',
-                default => $module,
-            };
-
-            $hasDynamicAccess = DB::table('role_has_permissions')
-                ->join('roles', 'roles.id', '=', 'role_has_permissions.role_id')
-                ->join('permissions', 'permissions.id', '=', 'role_has_permissions.permission_id')
-                ->where('roles.is_active', true)
-                ->where(function ($q) use ($module, $modulePermKey) {
-                    $q->where('permissions.module', $module)
-                        ->orWhere('permissions.module', $modulePermKey);
-                })
-                ->where(function ($q) use ($user, $activeRole) {
-                    $q->where('roles.slug', $activeRole)
-                        ->orWhereIn('roles.id', function ($sub) use ($user) {
-                            $sub->select('role_id')->from('user_has_roles')->where('user_id', $user->id);
-                        });
-                })
-                ->where(function ($q) use ($user) {
-                    $q->whereNull('roles.tenant_id');
-                    if ($user->tenant_id) {
-                        $q->orWhere('roles.tenant_id', $user->tenant_id);
-                    }
-                })
-                ->exists();
+            $hasDynamicAccess = self::hasDynamicModuleAccess($module, $user, $activeRole);
         }
 
         if (! in_array($activeRole, $allowed, true) && ! $hasDynamicAccess) {

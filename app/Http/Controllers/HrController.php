@@ -14,7 +14,10 @@ use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -87,7 +90,8 @@ class HrController extends Controller
                         'general_manager', 'owner', 'manager' => 'Management',
                         'accountant' => 'Accounts',
                         'housekeeper' => 'Housekeeping',
-                        'chef', 'waiter' => 'Food & Beverage',
+                        'grocery_cashier', 'supermarket_cashier' => 'Super / Mini Market',
+                        'chef', 'waiter', 'pos_cashier', 'cashier' => 'Food & Beverage',
                         'receptionist' => 'Front Office',
                         default => 'Front Office',
                     },
@@ -297,9 +301,11 @@ class HrController extends Controller
                     'phone' => $validated['phone'] ?? $user->phone,
                     'password' => Hash::make($validated['password']),
                     'role' => $systemRole,
+                    'roles' => [$systemRole],
                     'pin_code' => $validated['pin_code'] ?? $user->pin_code,
                     'status' => 'active',
                 ]);
+                $user->syncPrimaryRole($systemRole);
             } else {
                 $user = User::create([
                     'tenant_id' => $tenantId,
@@ -310,10 +316,12 @@ class HrController extends Controller
                     'phone' => $validated['phone'] ?? null,
                     'password' => Hash::make($validated['password']),
                     'role' => $systemRole,
+                    'roles' => [$systemRole],
                     'pin_code' => $validated['pin_code'] ?? null,
                     'status' => 'active',
                     'email_verified_at' => null, // Strictly requires email verification
                 ]);
+                $user->syncPrimaryRole($systemRole);
 
                 try {
                     $user->sendEmailVerificationNotification();
@@ -419,6 +427,7 @@ class HrController extends Controller
             }
             if (! empty($systemRole)) {
                 $userUpdateData['role'] = $systemRole;
+                $userUpdateData['roles'] = [$systemRole];
             }
             if ($pinCode !== null) {
                 $userUpdateData['pin_code'] = $pinCode;
@@ -427,6 +436,9 @@ class HrController extends Controller
                 $userUpdateData['password'] = Hash::make($password);
             }
             $employee->user->update($userUpdateData);
+            if (! empty($systemRole)) {
+                $employee->user->syncPrimaryRole($systemRole);
+            }
         } elseif (! empty($password) && ! empty($validated['email'])) {
             // Create user account if password is provided
             $cleanUsername = trim($validated['username'] ?? '');
@@ -454,9 +466,11 @@ class HrController extends Controller
                     'phone' => $validated['phone'] ?? $user->phone,
                     'password' => Hash::make($password),
                     'role' => $systemRole ?: 'staff',
+                    'roles' => [$systemRole ?: 'staff'],
                     'pin_code' => $pinCode,
                     'status' => $validated['status'] === 'active' ? 'active' : 'inactive',
                 ]);
+                $user->syncPrimaryRole($systemRole ?: 'staff');
             } else {
                 $user = User::create([
                     'tenant_id' => $tenantId,
@@ -467,9 +481,11 @@ class HrController extends Controller
                     'phone' => $validated['phone'] ?? null,
                     'password' => Hash::make($password),
                     'role' => $systemRole ?: 'staff',
+                    'roles' => [$systemRole ?: 'staff'],
                     'pin_code' => $pinCode,
                     'status' => $validated['status'] === 'active' ? 'active' : 'inactive',
                 ]);
+                $user->syncPrimaryRole($systemRole ?: 'staff');
             }
             $employee->update(['user_id' => $user->id]);
         }

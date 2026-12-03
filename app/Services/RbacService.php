@@ -341,9 +341,16 @@ class RbacService
 
             // Sync legacy roles array on user model for seamless compatibility
             $roles = is_array($user->roles) ? $user->roles : ($user->role ? [$user->role] : []);
-            if (! in_array($role->slug, $roles)) {
+            $update = [];
+            if (! in_array($role->slug, $roles, true)) {
                 $roles[] = $role->slug;
-                $user->update(['roles' => array_values(array_unique($roles))]);
+                $update['roles'] = array_values(array_unique($roles));
+            }
+            if (empty($user->role) || $user->role === 'staff') {
+                $update['role'] = $role->slug;
+            }
+            if (! empty($update)) {
+                $user->update($update);
             }
 
             if ($log) {
@@ -386,11 +393,13 @@ class RbacService
                 ->where('role_id', $role->id)
                 ->delete();
 
-            // Update legacy roles array
-            if (is_array($user->roles)) {
-                $newRoles = array_values(array_diff($user->roles, [$role->slug]));
-                $user->update(['roles' => $newRoles]);
+            // Update legacy roles array and primary role if removed
+            $newRoles = is_array($user->roles) ? array_values(array_diff($user->roles, [$role->slug])) : [];
+            $update = ['roles' => $newRoles];
+            if ($user->role === $role->slug) {
+                $update['role'] = $newRoles[0] ?? 'staff';
             }
+            $user->update($update);
 
             if ($log) {
                 RoleAuditLog::record([

@@ -59,11 +59,22 @@ class DashboardController extends Controller
                 default => null,
             };
 
+            if ($dedicated === null) {
+                $dynamicRoute = User::getRoleDashboardRoute($user->active_role);
+                $dedicated = match ($dynamicRoute) {
+                    'grocery.dashboard' => ['grocery.dashboard', 'grocery_pos', 'grocery_pos'],
+                    'pos.index' => ['pos.index', 'restaurant_pos', 'restaurant_pos'],
+                    'housekeeping.index' => ['housekeeping.index', 'housekeeping', 'housekeeping'],
+                    'accounting.index' => ['accounting.index', 'accounting', 'accounting'],
+                    default => null,
+                };
+            }
+
             if ($dedicated !== null) {
                 [$dedicatedRoute, $moduleKey, $featureKey] = $dedicated;
                 $tenant = $user->tenant;
                 $featureOk = $featureKey === null || ! $tenant || $tenant->hasFeature($featureKey);
-                $moduleOk = $moduleKey === null || EnsureModuleAccess::roleCanAccessModule($moduleKey, $user->active_role);
+                $moduleOk = $moduleKey === null || EnsureModuleAccess::roleCanAccessModule($moduleKey, $user->active_role, $user);
 
                 if ($featureOk && $moduleOk) {
                     return redirect()->route($dedicatedRoute);

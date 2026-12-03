@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class User extends Authenticatable implements MustVerifyEmail
@@ -259,7 +260,7 @@ class User extends Authenticatable implements MustVerifyEmail
      */
     public static function getRoleDashboardRoute(string $role): string
     {
-        return match (self::canonicalRole($role)) {
+        $staticRoute = match (self::canonicalRole($role)) {
             'super_admin' => 'saas-admin.index',
             'owner' => 'owner.index',
             'housekeeper', 'housekeeping_supervisor' => 'housekeeping.index',
@@ -272,8 +273,47 @@ class User extends Authenticatable implements MustVerifyEmail
             'hr_manager' => 'hr.index',
             'general_manager', 'manager' => 'dashboard',
             'receptionist', 'front_desk', 'front_office_manager' => 'dashboard',
-            default => 'dashboard',
+            default => null,
         };
+
+        if ($staticRoute !== null) {
+            return $staticRoute;
+        }
+
+        // Dynamic RBAC fallback: infer workspace for custom roles from assigned permissions
+        try {
+            if (Schema::hasTable('roles') && Schema::hasTable('role_has_permissions') && Schema::hasTable('permissions')) {
+                $modules = DB::table('role_has_permissions')
+                    ->join('roles', 'roles.id', '=', 'role_has_permissions.role_id')
+                    ->join('permissions', 'permissions.id', '=', 'role_has_permissions.permission_id')
+                    ->where('roles.slug', $role)
+                    ->where('roles.is_active', true)
+                    ->pluck('permissions.module')
+                    ->unique()
+                    ->values()
+                    ->toArray();
+
+                $hasFrontOffice = count(array_intersect(['frontoffice', 'reservations', 'dashboard'], $modules)) > 0;
+                if (! $hasFrontOffice) {
+                    if (in_array('grocery', $modules, true) && ! in_array('pos', $modules, true)) {
+                        return 'grocery.dashboard';
+                    }
+                    if (in_array('pos', $modules, true) && ! in_array('grocery', $modules, true)) {
+                        return 'pos.index';
+                    }
+                    if (in_array('housekeeping', $modules, true)) {
+                        return 'housekeeping.index';
+                    }
+                    if (in_array('finance', $modules, true)) {
+                        return 'accounting.index';
+                    }
+                }
+            }
+        } catch (\Throwable) {
+            // Fall through safely to dashboard when DB schema is not yet migrated
+        }
+
+        return 'dashboard';
     }
 
     /**
@@ -359,6 +399,17 @@ class User extends Authenticatable implements MustVerifyEmail
                 'route' => 'pos.index',
                 'icon' => 'Utensils',
             ],
+            'grocery_cashier', 'supermarket_cashier' => [
+                'role' => $role,
+                'title' => 'Super / Mini Market Cashier',
+                'title_sw' => 'Super / Mini Market Cashier',
+                'description' => 'Retail supermarket & mini-market POS checkout, barcode scanning, stock & receipts.',
+                'description_sw' => 'Mauzo ya Super / Mini Market POS, barcode scanner, stoo na risiti.',
+                'badge' => 'Market POS',
+                'color' => 'green',
+                'route' => 'grocery.dashboard',
+                'icon' => 'ShoppingBag',
+            ],
             'accountant' => [
                 'role' => $role,
                 'title' => 'Accountant & Finance',
@@ -400,7 +451,7 @@ class User extends Authenticatable implements MustVerifyEmail
                 'description_sw' => 'Kazi za mfumo wa hoteli.',
                 'badge' => 'Staff',
                 'color' => 'blue',
-                'route' => 'dashboard',
+                'route' => self::getRoleDashboardRoute($role),
                 'icon' => 'Home',
             ],
         };
@@ -713,5 +764,49 @@ class User extends Authenticatable implements MustVerifyEmail
         }
 
         return $tenant->hasFeature($featureKey);
+    }
+
+    /**
+     * Keep user_has_roles synchronized when a user's primary system role is changed.
+     */
+    public function syncPrimaryRole(string $roleSlug): void
+    {
+        if (! Schema::hasTable('user_has_roles') || ! Schema::hasTable('roles')) {
+            return;
+        }
+
+        $staleSystemRoleIds = DB::table('user_has_roles')
+            ->join('roles', 'roles.id', '=', 'user_has_roles.role_id')
+            ->where('user_has_roles.user_id', $this->id)
+            ->where('roles.is_system', true)
+            ->where('roles.slug', '!=', $roleSlug)
+            ->pluck('roles.id')
+            ->toArray();
+
+        if (! empty($staleSystemRoleIds)) {
+            DB::table('user_has_roles')
+                ->where('user_id', $this->id)
+                ->whereIn('role_id', $staleSystemRoleIds)
+                ->delete();
+        }
+
+        $matchingRoleId = DB::table('roles')
+            ->where('slug', $roleSlug)
+            ->where('is_active', true)
+            ->where(function ($q) {
+                $q->whereNull('tenant_id');
+                if ($this->tenant_id) {
+                    $q->orWhere('tenant_id', $this->tenant_id);
+                }
+            })
+            ->orderByRaw('tenant_id IS NULL ASC')
+            ->value('id');
+
+        if ($matchingRoleId) {
+            DB::table('user_has_roles')->updateOrInsert(
+                ['user_id' => $this->id, 'role_id' => $matchingRoleId],
+                ['tenant_id' => $this->tenant_id]
+            );
+        }
     }
 }

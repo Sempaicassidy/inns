@@ -4969,7 +4969,8 @@ export default function SaasAdminDashboard({
                                         <option value="receptionist">🏨 Front Desk Receptionist</option>
                                         <option value="accountant">💰 Accountant / Finance</option>
                                         <option value="housekeeping">🧹 Housekeeping Supervisor</option>
-                                        <option value="pos_cashier">🍽️ POS Cashier / Waiter</option>
+                                        <option value="pos_cashier">🍽️ POS Cashier / Waiter (Restaurant & Bar)</option>
+                                        <option value="grocery_cashier">🛒 Super / Mini Market Cashier</option>
                                     </select>
                                 </div>
                                 <div>
@@ -5058,7 +5059,8 @@ export default function SaasAdminDashboard({
                                         <option value="receptionist">🏨 Front Desk Receptionist</option>
                                         <option value="accountant">💰 Accountant / Finance</option>
                                         <option value="housekeeping">🧹 Housekeeping Supervisor</option>
-                                        <option value="pos_cashier">🍽️ POS Cashier / Waiter</option>
+                                        <option value="pos_cashier">🍽️ POS Cashier / Waiter (Restaurant & Bar)</option>
+                                        <option value="grocery_cashier">🛒 Super / Mini Market Cashier</option>
                                         <option value="staff">👤 General Staff</option>
                                     </select>
                                 </div>

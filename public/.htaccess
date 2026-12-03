@@ -1,9 +1,17 @@
+<IfModule mod_mime.c>
+    AddType application/javascript .js .mjs
+    AddType text/css .css
+</IfModule>
+
 <IfModule mod_rewrite.c>
     <IfModule mod_negotiation.c>
         Options -MultiViews -Indexes
     </IfModule>
 
     RewriteEngine On
+
+    # Strip accidental /inns/ subfolder prefix if DocumentRoot is already public/
+    RewriteRule ^inns/(.*)$ $1 [L,NC]
 
     # Handle Authorization Header
     RewriteCond %{HTTP:Authorization} .

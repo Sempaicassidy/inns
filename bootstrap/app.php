@@ -15,11 +15,14 @@ use App\Http\Middleware\EnsureSaasAdmin;
 use App\Http\Middleware\EnsureTenantFeatureEnabled;
 use App\Http\Middleware\EnsureTenantIsolation;
 use App\Http\Middleware\HandleInertiaRequests;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Request;
+use Inertia\Inertia;
+use Symfony\Component\HttpFoundation\Response;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -47,4 +50,24 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+
+        $exceptions->respond(function (Response $response, Throwable $exception, Request $request) {
+            if ($request->header('X-Inertia')) {
+                if ($exception instanceof AuthenticationException) {
+                    $target = $response->headers->get('Location') ?: route('login');
+
+                    return Inertia::location($target);
+                }
+
+                if ($response->getStatusCode() === 302 && in_array($request->method(), ['PUT', 'PATCH', 'DELETE'], true)) {
+                    $response->setStatusCode(303);
+                }
+
+                if ($response->getStatusCode() === 419) {
+                    return back()->with('error', 'Your session expired. Please refresh and try again.');
+                }
+            }
+
+            return $response;
+        });
     })->create();

@@ -18,6 +18,7 @@ import {
     ChevronLeft,
     ChevronRight,
     ChevronUp,
+    Clock,
     Coins,
     Copy,
     CreditCard,
@@ -76,6 +77,7 @@ import {
     Zap,
 } from 'lucide-react';
 import React, { useState } from 'react';
+import axios from 'axios';
 import { toastError } from '@/Services/toast';
 import TenantDataClearModal from '@/Components/TenantDataClearModal';
 
@@ -96,6 +98,10 @@ interface TenantItem {
     created_at: string;
     sms_balance: number;
     sms_wallet_status: string;
+    owner_name?: string | null;
+    owner_phone?: string | null;
+    owner_phones?: string[];
+    owner_phone_source?: string | null;
     features?: Record<string, boolean>;
     features_count?: number;
     features_total?: number;
@@ -357,6 +363,25 @@ interface SaasAdminProps extends PageProps {
         default_pro: boolean;
         default_enterprise: boolean;
     }>;
+    owner_report_logs?: Array<{
+        id: string;
+        tenant_id: string | null;
+        tenant_name: string;
+        recipient_phone: string;
+        message: string;
+        segments: number;
+        credits_deducted: number;
+        provider: string;
+        status: string;
+        report_date: string | null;
+        error_message: string | null;
+        sent_at: string;
+    }>;
+    owner_report_schedule?: {
+        time: string;
+        timezone: string;
+        default_date: string;
+    };
 }
 
 export default function SaasAdminDashboard({
@@ -383,6 +408,8 @@ export default function SaasAdminDashboard({
     roles_matrix = [],
     cms_content,
     available_features = [],
+    owner_report_logs = [],
+    owner_report_schedule,
 }: SaasAdminProps) {
     // Current Active Tab
     const [activeTab, setActiveTab] = useState<string>(() => {
@@ -624,6 +651,36 @@ export default function SaasAdminDashboard({
 
     const [showSmsConfigModal, setShowSmsConfigModal] = useState(false);
     const [showTestSmsModal, setShowTestSmsModal] = useState(false);
+    const [showOwnerReportSmsModal, setShowOwnerReportSmsModal] = useState(false);
+    const [ownerReportPreviewLoading, setOwnerReportPreviewLoading] = useState(false);
+    const [ownerReportPreview, setOwnerReportPreview] = useState<{
+        tenant_id: string;
+        tenant_name: string;
+        report_date: string;
+        report_date_display: string;
+        timezone: string;
+        owner: {
+            owner_name: string | null;
+            phones: string[];
+            source: string | null;
+        };
+        metrics: {
+            rooms: { total: number; occupied: number; occupancyRate: number };
+            revenue: {
+                roomFormatted: string;
+                restaurantFormatted: string;
+                groceryFormatted: string;
+                totalGrossFormatted: string;
+            };
+            restaurant: { ordersCount: number };
+            grocery: { ordersCount: number };
+        };
+        sms_text: string;
+        characters: number;
+        segments: number;
+        wallet_balance: number;
+        wallet_status: string;
+    } | null>(null);
 
     const [showWhatsAppConfigModal, setShowWhatsAppConfigModal] = useState(false);
     const [showTestWhatsAppModal, setShowTestWhatsAppModal] = useState(false);
@@ -682,6 +739,14 @@ export default function SaasAdminDashboard({
     const testSmsForm = useForm({
         phone: '+255688172822',
         message: 'Habari! Ujumbe huu unathibitisha kuwa SMS Gateway inafanya kazi kikamilifu ndani ya THE INNS.',
+    });
+    const ownerReportForm = useForm({
+        send_to_all: false,
+        tenant_id: '',
+        report_date: owner_report_schedule?.default_date || '',
+        phone: '',
+        custom_message: '',
+        billing_mode: 'wallet_with_master_fallback' as 'wallet_with_master_fallback' | 'wallet_only' | 'master_only',
     });
 
     const waConfigForm = useForm({
@@ -885,6 +950,57 @@ export default function SaasAdminDashboard({
         e.preventDefault();
         testSmsForm.post(route('saas-admin.sms.test'), {
             onSuccess: () => setShowTestSmsModal(false),
+        });
+    };
+
+    const fetchOwnerReportPreview = async (tenantId: string, reportDate: string) => {
+        if (!tenantId) {
+            return;
+        }
+        setOwnerReportPreviewLoading(true);
+        try {
+            const response = await axios.post(route('saas-admin.sms.owner-report.preview'), {
+                tenant_id: tenantId,
+                report_date: reportDate || owner_report_schedule?.default_date || undefined,
+            });
+            const data = response.data;
+            setOwnerReportPreview(data);
+            ownerReportForm.setData((prev) => ({
+                ...prev,
+                tenant_id: data.tenant_id,
+                report_date: data.report_date,
+                phone: data.owner?.phones?.[0] || '',
+                custom_message: data.sms_text || '',
+            }));
+        } catch (err: any) {
+            toastError(err?.response?.data?.message || 'Imeshindikana kuandaa preview ya ripoti ya SMS.');
+        } finally {
+            setOwnerReportPreviewLoading(false);
+        }
+    };
+
+    const openOwnerReportModal = (tenantId?: string) => {
+        const targetId = tenantId || tenants.find((t) => t.is_active)?.id || tenants[0]?.id || '';
+        const defaultDate = owner_report_schedule?.default_date || '';
+        ownerReportForm.setData((prev) => ({
+            ...prev,
+            send_to_all: false,
+            tenant_id: targetId,
+            report_date: defaultDate,
+        }));
+        setShowOwnerReportSmsModal(true);
+        if (targetId) {
+            fetchOwnerReportPreview(targetId, defaultDate);
+        }
+    };
+
+    const submitOwnerReportSms = (e: React.FormEvent) => {
+        e.preventDefault();
+        ownerReportForm.post(route('saas-admin.sms.owner-report.send'), {
+            preserveScroll: true,
+            onSuccess: () => {
+                setShowOwnerReportSmsModal(false);
+            },
         });
     };
 
@@ -1829,6 +1945,15 @@ export default function SaasAdminDashboard({
                                                         {/* Impersonate / Access Workspace */}
                                                         <button
                                                             type="button"
+                                                            onClick={() => openOwnerReportModal(tenant.id)}
+                                                            title={`Generate & Send Daily Report SMS to Owner (${tenant.owner_phone || 'No phone found'})`}
+                                                            className="px-2.5 py-1.5 bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-white rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer"
+                                                        >
+                                                            <MessageSquare className="w-3.5 h-3.5" />
+                                                            <span>Owner SMS</span>
+                                                        </button>
+                                                        <button
+                                                            type="button"
                                                             onClick={() => handleImpersonate(tenant.id, tenant.name)}
                                                             title="Access Hotel Workspace as General Manager"
                                                             className="px-2.5 py-1.5 bg-blue-50 text-blue-700 hover:bg-blue-600 hover:text-white rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer"
@@ -2313,6 +2438,14 @@ export default function SaasAdminDashboard({
                                 >
                                     Test Send SMS
                                 </button>
+                                <button
+                                    type="button"
+                                    onClick={() => openOwnerReportModal()}
+                                    className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition cursor-pointer shadow-xs flex items-center gap-1.5"
+                                >
+                                    <Send className="w-3.5 h-3.5" />
+                                    <span>Generate &amp; Send Owner Report SMS</span>
+                                </button>
                             </div>
                         </div>
 
@@ -2407,6 +2540,89 @@ export default function SaasAdminDashboard({
                                         </div>
                                     ))}
                                 </div>
+                            </div>
+                        </div>
+
+                        {/* Automated 08:00 AM Owner Daily Report Schedule & Audit Logs */}
+                        <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
+                            <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-gradient-to-r from-emerald-50/70 to-white">
+                                <div>
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                        <h3 className="font-bold text-slate-900 text-sm">
+                                            Automated Daily Owner SMS Reports
+                                        </h3>
+                                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">
+                                            <Clock className="w-3 h-3" />
+                                            Auto-Schedule: {owner_report_schedule?.time || '08:00 AM EAT'}
+                                        </span>
+                                    </div>
+                                    <p className="text-xs text-slate-500 mt-1">
+                                        Every morning at 08:00 AM ({owner_report_schedule?.timezone || 'Africa/Dar_es_Salaam'}), the system generates yesterday&apos;s closing revenue + morning occupancy and sends an SMS to each active tenant&apos;s Owner. You can also generate &amp; send manually anytime.
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => openOwnerReportModal()}
+                                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+                                >
+                                    <Send className="w-3.5 h-3.5" />
+                                    <span>Generate &amp; Send Report Now</span>
+                                </button>
+                            </div>
+
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-left text-xs">
+                                    <thead className="bg-slate-50 text-slate-500 font-bold uppercase text-[10px]">
+                                        <tr>
+                                            <th className="py-3 px-4">Time</th>
+                                            <th className="py-3 px-4">Tenant</th>
+                                            <th className="py-3 px-4">Owner Phone</th>
+                                            <th className="py-3 px-4">Report Date</th>
+                                            <th className="py-3 px-4">Billing / Segments</th>
+                                            <th className="py-3 px-4">Status</th>
+                                            <th className="py-3 px-4">Message</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                        {owner_report_logs.length > 0 ? owner_report_logs.map((log) => (
+                                            <tr key={log.id} className="hover:bg-slate-50/70">
+                                                <td className="py-3 px-4 font-mono text-[11px] text-slate-500 whitespace-nowrap">{log.sent_at}</td>
+                                                <td className="py-3 px-4 font-bold text-slate-900">{log.tenant_name}</td>
+                                                <td className="py-3 px-4 font-mono text-slate-700">{log.recipient_phone}</td>
+                                                <td className="py-3 px-4 font-mono text-slate-600">{log.report_date || '-'}</td>
+                                                <td className="py-3 px-4 text-slate-600">
+                                                    <span className="font-mono font-bold">{log.segments} seg</span>
+                                                    <span className="text-[10px] text-slate-400 block">
+                                                        {log.provider === 'darsms_master' ? 'Master Gateway' : `Wallet (${log.credits_deducted} cr)`}
+                                                    </span>
+                                                </td>
+                                                <td className="py-3 px-4">
+                                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                                        log.status === 'sent'
+                                                            ? 'bg-emerald-100 text-emerald-700'
+                                                            : 'bg-rose-100 text-rose-700'
+                                                    }`}>
+                                                        {log.status.toUpperCase()}
+                                                    </span>
+                                                    {log.error_message && (
+                                                        <span className="text-[10px] text-rose-600 block mt-0.5 max-w-[180px] truncate" title={log.error_message}>
+                                                            {log.error_message}
+                                                        </span>
+                                                    )}
+                                                </td>
+                                                <td className="py-3 px-4 text-slate-600 max-w-sm">
+                                                    <p className="line-clamp-2 text-[11px]" title={log.message}>{log.message}</p>
+                                                </td>
+                                            </tr>
+                                        )) : (
+                                            <tr>
+                                                <td colSpan={7} className="py-8 text-center text-slate-400">
+                                                    No owner daily report SMS dispatches logged yet.
+                                                </td>
+                                            </tr>
+                                        )}
+                                    </tbody>
+                                </table>
                             </div>
                         </div>
                     </div>
@@ -2590,6 +2806,89 @@ export default function SaasAdminDashboard({
                                     <span className="text-2xl font-black text-purple-600">{system_health.total_contracts}</span>
                                     <span className="block text-[11px] text-slate-500 mt-1 font-bold">Contracts</span>
                                 </div>
+                            </div>
+                        </div>
+
+                        {/* Automated 08:00 AM Owner Daily Report Schedule & Audit Logs */}
+                        <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
+                            <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-gradient-to-r from-emerald-50/70 to-white">
+                                <div>
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                        <h3 className="font-bold text-slate-900 text-sm">
+                                            Automated Daily Owner SMS Reports
+                                        </h3>
+                                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">
+                                            <Clock className="w-3 h-3" />
+                                            Auto-Schedule: {owner_report_schedule?.time || '08:00 AM EAT'}
+                                        </span>
+                                    </div>
+                                    <p className="text-xs text-slate-500 mt-1">
+                                        Every morning at 08:00 AM ({owner_report_schedule?.timezone || 'Africa/Dar_es_Salaam'}), the system generates yesterday&apos;s closing revenue + morning occupancy and sends an SMS to each active tenant&apos;s Owner. You can also generate &amp; send manually anytime.
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => openOwnerReportModal()}
+                                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+                                >
+                                    <Send className="w-3.5 h-3.5" />
+                                    <span>Generate &amp; Send Report Now</span>
+                                </button>
+                            </div>
+
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-left text-xs">
+                                    <thead className="bg-slate-50 text-slate-500 font-bold uppercase text-[10px]">
+                                        <tr>
+                                            <th className="py-3 px-4">Time</th>
+                                            <th className="py-3 px-4">Tenant</th>
+                                            <th className="py-3 px-4">Owner Phone</th>
+                                            <th className="py-3 px-4">Report Date</th>
+                                            <th className="py-3 px-4">Billing / Segments</th>
+                                            <th className="py-3 px-4">Status</th>
+                                            <th className="py-3 px-4">Message</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                        {owner_report_logs.length > 0 ? owner_report_logs.map((log) => (
+                                            <tr key={log.id} className="hover:bg-slate-50/70">
+                                                <td className="py-3 px-4 font-mono text-[11px] text-slate-500 whitespace-nowrap">{log.sent_at}</td>
+                                                <td className="py-3 px-4 font-bold text-slate-900">{log.tenant_name}</td>
+                                                <td className="py-3 px-4 font-mono text-slate-700">{log.recipient_phone}</td>
+                                                <td className="py-3 px-4 font-mono text-slate-600">{log.report_date || '-'}</td>
+                                                <td className="py-3 px-4 text-slate-600">
+                                                    <span className="font-mono font-bold">{log.segments} seg</span>
+                                                    <span className="text-[10px] text-slate-400 block">
+                                                        {log.provider === 'darsms_master' ? 'Master Gateway' : `Wallet (${log.credits_deducted} cr)`}
+                                                    </span>
+                                                </td>
+                                                <td className="py-3 px-4">
+                                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                                        log.status === 'sent'
+                                                            ? 'bg-emerald-100 text-emerald-700'
+                                                            : 'bg-rose-100 text-rose-700'
+                                                    }`}>
+                                                        {log.status.toUpperCase()}
+                                                    </span>
+                                                    {log.error_message && (
+                                                        <span className="text-[10px] text-rose-600 block mt-0.5 max-w-[180px] truncate" title={log.error_message}>
+                                                            {log.error_message}
+                                                        </span>
+                                                    )}
+                                                </td>
+                                                <td className="py-3 px-4 text-slate-600 max-w-sm">
+                                                    <p className="line-clamp-2 text-[11px]" title={log.message}>{log.message}</p>
+                                                </td>
+                                            </tr>
+                                        )) : (
+                                            <tr>
+                                                <td colSpan={7} className="py-8 text-center text-slate-400">
+                                                    No owner daily report SMS dispatches logged yet.
+                                                </td>
+                                            </tr>
+                                        )}
+                                    </tbody>
+                                </table>
                             </div>
                         </div>
                     </div>
@@ -4085,6 +4384,284 @@ export default function SaasAdminDashboard({
                                     className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold cursor-pointer"
                                 >
                                     Save Dar SMS Settings
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            {/* MODAL 4B: GENERATE & SEND OWNER REPORT SMS */}
+            {showOwnerReportSmsModal && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto">
+                    <div className="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl border border-slate-100 my-8">
+                        <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+                            <div>
+                                <h3 className="font-extrabold text-base text-slate-900">Generate &amp; Send Owner Daily Report SMS</h3>
+                                <p className="text-xs text-slate-500">
+                                    Auto-aggregates Room, Restaurant POS, and Super/Mini Market revenue + live occupancy
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowOwnerReportSmsModal(false)}
+                                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+                            >
+                                <X className="w-5 h-5" />
+                            </button>
+                        </div>
+
+                        <form onSubmit={submitOwnerReportSms} className="space-y-4 pt-4 text-xs">
+                            {/* Scope Toggle: Single Tenant vs Broadcast All */}
+                            <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        ownerReportForm.setData('send_to_all', false);
+                                        if (ownerReportForm.data.tenant_id) {
+                                            fetchOwnerReportPreview(ownerReportForm.data.tenant_id, ownerReportForm.data.report_date);
+                                        }
+                                    }}
+                                    className={`py-2 px-3 rounded-lg font-bold transition cursor-pointer ${
+                                        !ownerReportForm.data.send_to_all
+                                            ? 'bg-white text-slate-900 shadow-xs'
+                                            : 'text-slate-500 hover:text-slate-700'
+                                    }`}
+                                >
+                                    Single Tenant Owner
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => ownerReportForm.setData('send_to_all', true)}
+                                    className={`py-2 px-3 rounded-lg font-bold transition cursor-pointer ${
+                                        ownerReportForm.data.send_to_all
+                                            ? 'bg-white text-emerald-700 shadow-xs'
+                                            : 'text-slate-500 hover:text-slate-700'
+                                    }`}
+                                >
+                                    All Active Tenants ({tenants.filter((t) => t.is_active).length})
+                                </button>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                {!ownerReportForm.data.send_to_all && (
+                                    <div>
+                                        <label className="font-bold text-slate-700 block mb-1">Select Tenant *</label>
+                                        <select
+                                            value={ownerReportForm.data.tenant_id}
+                                            onChange={(e) => {
+                                                const newId = e.target.value;
+                                                ownerReportForm.setData('tenant_id', newId);
+                                                fetchOwnerReportPreview(newId, ownerReportForm.data.report_date);
+                                            }}
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white"
+                                        >
+                                            {tenants.map((t) => (
+                                                <option key={t.id} value={t.id}>
+                                                    {t.name} {t.owner_phone ? `(${t.owner_phone})` : '(No owner phone)'}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                )}
+
+                                <div className={ownerReportForm.data.send_to_all ? 'sm:col-span-2' : ''}>
+                                    <label className="font-bold text-slate-700 block mb-1">
+                                        Report Business Date ({owner_report_schedule?.timezone || 'Africa/Dar_es_Salaam'}) *
+                                    </label>
+                                    <div className="flex items-center gap-2">
+                                        <input
+                                            type="date"
+                                            required
+                                            value={ownerReportForm.data.report_date}
+                                            onChange={(e) => {
+                                                const newDate = e.target.value;
+                                                ownerReportForm.setData('report_date', newDate);
+                                                if (!ownerReportForm.data.send_to_all && ownerReportForm.data.tenant_id) {
+                                                    fetchOwnerReportPreview(ownerReportForm.data.tenant_id, newDate);
+                                                }
+                                            }}
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono font-bold"
+                                        />
+                                        {!ownerReportForm.data.send_to_all && (
+                                            <button
+                                                type="button"
+                                                onClick={() => fetchOwnerReportPreview(ownerReportForm.data.tenant_id, ownerReportForm.data.report_date)}
+                                                disabled={ownerReportPreviewLoading}
+                                                title="Refresh generated report data"
+                                                className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                                            >
+                                                <RefreshCw className={`w-3.5 h-3.5 ${ownerReportPreviewLoading ? 'animate-spin' : ''}`} />
+                                                <span>Regenerate</span>
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {!ownerReportForm.data.send_to_all ? (
+                                <>
+                                    {/* Live Aggregated Financial & Occupancy Snapshot */}
+                                    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
+                                        {ownerReportPreviewLoading ? (
+                                            <div className="py-4 text-center text-slate-500 font-semibold">
+                                                Generating live report preview...
+                                            </div>
+                                        ) : ownerReportPreview ? (
+                                            <div className="space-y-2.5">
+                                                <div className="flex items-center justify-between text-[11px]">
+                                                    <span className="font-bold text-slate-700">
+                                                        {ownerReportPreview.tenant_name} &bull; {ownerReportPreview.report_date_display}
+                                                    </span>
+                                                    <span className="text-slate-500 font-mono">
+                                                        Tenant Wallet: <strong>{ownerReportPreview.wallet_balance} credits</strong> ({ownerReportPreview.wallet_status})
+                                                    </span>
+                                                </div>
+                                                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                                                    <div className="bg-white rounded-xl p-2 border border-slate-100">
+                                                        <span className="text-[10px] text-slate-400 block">Occupancy</span>
+                                                        <span className="font-extrabold text-slate-900">
+                                                            {ownerReportPreview.metrics.rooms.occupied}/{ownerReportPreview.metrics.rooms.total} ({ownerReportPreview.metrics.rooms.occupancyRate}%)
+                                                        </span>
+                                                    </div>
+                                                    <div className="bg-white rounded-xl p-2 border border-slate-100">
+                                                        <span className="text-[10px] text-slate-400 block">Rooms Rev</span>
+                                                        <span className="font-extrabold text-blue-700 font-mono">
+                                                            TZS {ownerReportPreview.metrics.revenue.roomFormatted}
+                                                        </span>
+                                                    </div>
+                                                    <div className="bg-white rounded-xl p-2 border border-slate-100">
+                                                        <span className="text-[10px] text-slate-400 block">Restaurant POS</span>
+                                                        <span className="font-extrabold text-amber-700 font-mono">
+                                                            TZS {ownerReportPreview.metrics.revenue.restaurantFormatted}
+                                                        </span>
+                                                    </div>
+                                                    <div className="bg-white rounded-xl p-2 border border-slate-100">
+                                                        <span className="text-[10px] text-slate-400 block">Market POS</span>
+                                                        <span className="font-extrabold text-purple-700 font-mono">
+                                                            TZS {ownerReportPreview.metrics.revenue.groceryFormatted}
+                                                        </span>
+                                                    </div>
+                                                    <div className="bg-emerald-50 rounded-xl p-2 border border-emerald-200 col-span-2 sm:col-span-1">
+                                                        <span className="text-[10px] text-emerald-700 font-bold block">Gross Total</span>
+                                                        <span className="font-black text-emerald-800 font-mono">
+                                                            TZS {ownerReportPreview.metrics.revenue.totalGrossFormatted}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <div className="py-3 text-center text-slate-400">
+                                                Select a tenant to preview the daily executive summary.
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    <div>
+                                        <div className="flex items-center justify-between mb-1">
+                                            <label className="font-bold text-slate-700">
+                                                Owner Phone Number *
+                                                {ownerReportPreview?.owner?.owner_name && (
+                                                    <span className="font-normal text-slate-500 ml-1">
+                                                        ({ownerReportPreview.owner.owner_name}
+                                                        {ownerReportPreview.owner.source ? ` via ${ownerReportPreview.owner.source}` : ''})
+                                                    </span>
+                                                )}
+                                            </label>
+                                            {ownerReportPreview?.owner?.phones && ownerReportPreview.owner.phones.length > 1 && (
+                                                <div className="flex items-center gap-1">
+                                                    {ownerReportPreview.owner.phones.map((p) => (
+                                                        <button
+                                                            key={p}
+                                                            type="button"
+                                                            onClick={() => ownerReportForm.setData('phone', p)}
+                                                            className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-[10px] font-mono cursor-pointer"
+                                                        >
+                                                            {p}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </div>
+                                        <input
+                                            type="text"
+                                            required={!ownerReportForm.data.send_to_all}
+                                            value={ownerReportForm.data.phone}
+                                            onChange={(e) => ownerReportForm.setData('phone', e.target.value)}
+                                            placeholder="+2557XXXXXXXX"
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono font-bold"
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <div className="flex items-center justify-between mb-1">
+                                            <label className="font-bold text-slate-700">Generated SMS Message *</label>
+                                            <span className="text-[10px] font-mono text-slate-500">
+                                                {ownerReportForm.data.custom_message.length} chars &bull;{' '}
+                                                {Math.max(1, Math.ceil(ownerReportForm.data.custom_message.length / 160))} SMS segment(s)
+                                            </span>
+                                        </div>
+                                        <textarea
+                                            required={!ownerReportForm.data.send_to_all}
+                                            rows={5}
+                                            maxLength={640}
+                                            value={ownerReportForm.data.custom_message}
+                                            onChange={(e) => ownerReportForm.setData('custom_message', e.target.value)}
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-[11px]"
+                                        />
+                                    </div>
+                                </>
+                            ) : (
+                                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-emerald-900 space-y-1.5">
+                                    <p className="font-bold">Broadcast Mode: All Active Tenants</p>
+                                    <p className="text-[11px] leading-relaxed">
+                                        The system will dynamically generate each active tenant&apos;s own revenue &amp; occupancy SMS for{' '}
+                                        <strong>{ownerReportForm.data.report_date}</strong> and dispatch it to each tenant&apos;s resolved Owner phone number (Owner profile first, falling back to Manager Notification phone numbers). Tenants without an owner phone will be listed as skipped.
+                                    </p>
+                                </div>
+                            )}
+
+                            <div>
+                                <label className="font-bold text-slate-700 block mb-1">SMS Billing Source</label>
+                                <select
+                                    value={ownerReportForm.data.billing_mode}
+                                    onChange={(e) =>
+                                        ownerReportForm.setData(
+                                            'billing_mode',
+                                            e.target.value as 'wallet_with_master_fallback' | 'wallet_only' | 'master_only',
+                                        )
+                                    }
+                                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-semibold bg-white"
+                                >
+                                    <option value="wallet_with_master_fallback">
+                                        Tenant SMS Wallet first &rarr; Platform Master Gateway fallback (Recommended)
+                                    </option>
+                                    <option value="wallet_only">Tenant SMS Wallet Only (Requires sufficient tenant credits)</option>
+                                    <option value="master_only">Platform Master Gateway Only (No tenant credit deduction)</option>
+                                </select>
+                            </div>
+
+                            <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowOwnerReportSmsModal(false)}
+                                    className="px-4 py-2 border border-slate-200 rounded-xl font-bold text-slate-600 cursor-pointer"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={ownerReportForm.processing || ownerReportPreviewLoading}
+                                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl font-bold flex items-center gap-1.5 cursor-pointer"
+                                >
+                                    <Send className="w-3.5 h-3.5" />
+                                    <span>
+                                        {ownerReportForm.processing
+                                            ? 'Dispatching SMS...'
+                                            : ownerReportForm.data.send_to_all
+                                                ? 'Generate & Send to All Owners'
+                                                : 'Send Owner Report SMS'}
+                                    </span>
                                 </button>
                             </div>
                         </form>

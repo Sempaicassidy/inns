@@ -15,6 +15,7 @@ use App\Models\SaasReceipt;
 use App\Models\SaasSubscription;
 use App\Models\SaasSubscriptionPlan;
 use App\Models\SmsCreditPackage;
+use App\Models\SmsMessage;
 use App\Models\SmsPricingRule;
 use App\Models\SmsProviderAccount;
 use App\Models\SmsWallet;
@@ -25,6 +26,7 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Models\WhatsAppLog;
 use App\Models\WhatsAppSetting;
+use App\Services\ManagerNotificationService;
 use App\Services\SaasContractService;
 use App\Services\SaasPaymentService;
 use App\Services\SaasQuotationService;
@@ -77,13 +79,16 @@ class SaasAdminController extends Controller
         $masterProvider = SmsProviderAccount::first();
         $smsBalance = $masterProvider ? $masterProvider->balance_credits_cached : 148500;
 
+        $notificationService = app(ManagerNotificationService::class);
+
         // 2. Tenants Full Ecosystem with Active Subscriptions & Wallets
         $tenants = Tenant::with(['properties', 'smsWallet', 'activeSubscription.plan'])
             ->withCount(['properties', 'users'])
             ->orderBy('created_at', 'desc')
             ->get()
-            ->map(function ($t) {
+            ->map(function ($t) use ($notificationService) {
                 $sub = $t->activeSubscription;
+                $ownerInfo = $notificationService->resolveOwnerRecipients($t);
 
                 return [
                     'id' => $t->id,
@@ -102,6 +107,10 @@ class SaasAdminController extends Controller
                     'created_at' => $t->created_at ? $t->created_at->format('d M Y') : 'N/A',
                     'sms_balance' => $t->smsWallet?->balance_credits ?? 0,
                     'sms_wallet_status' => $t->smsWallet?->status ?? 'inactive',
+                    'owner_name' => $ownerInfo['owner_name'],
+                    'owner_phone' => $ownerInfo['phones'][0] ?? null,
+                    'owner_phones' => $ownerInfo['phones'],
+                    'owner_phone_source' => $ownerInfo['source'],
                     'features' => $t->getFeaturesMap(),
                     'features_count' => count(array_filter($t->getFeaturesMap())),
                     'features_total' => count(Tenant::AVAILABLE_FEATURES),
@@ -326,6 +335,26 @@ class SaasAdminController extends Controller
                 'balance_after' => $tx->balance_after,
                 'description' => $tx->description,
                 'time' => $tx->created_at->format('d M Y H:i'),
+            ]);
+
+        $ownerReportLogs = SmsMessage::with('tenant')
+            ->whereIn('context_type', ['owner_daily_report', 'daily_report'])
+            ->latest()
+            ->take(30)
+            ->get()
+            ->map(fn ($m) => [
+                'id' => $m->id,
+                'tenant_id' => $m->tenant_id,
+                'tenant_name' => $m->tenant?->name ?? 'Hotel',
+                'recipient_phone' => $m->recipient_phone,
+                'message' => $m->message,
+                'segments' => (int) $m->segments_count,
+                'credits_deducted' => (int) $m->credits_deducted,
+                'provider' => $m->provider,
+                'status' => $m->status,
+                'report_date' => $m->context_id,
+                'error_message' => $m->error_message,
+                'sent_at' => ($m->sent_at ?? $m->created_at)?->timezone('Africa/Dar_es_Salaam')->format('d M Y H:i').' EAT',
             ]);
 
         // 11. WhatsApp Gateway Live Settings & Logs
@@ -553,6 +582,12 @@ class SaasAdminController extends Controller
             'sms_issues' => $smsIssues,
             'sms_packages' => $smsPackages,
             'sms_transactions' => $smsTransactions,
+            'owner_report_logs' => $ownerReportLogs,
+            'owner_report_schedule' => [
+                'time' => '08:00',
+                'timezone' => 'Africa/Dar_es_Salaam',
+                'default_date' => Carbon::now('Africa/Dar_es_Salaam')->subDay()->toDateString(),
+            ],
             'sms_provider' => $masterProvider ? [
                 'name' => 'Dar SMS Tanzania Gateway',
                 'provider_name' => 'DarSMS',
@@ -1312,6 +1347,136 @@ class SaasAdminController extends Controller
         }
 
         return redirect()->back()->with('error', 'Failed to dispatch SMS: '.($result['error'] ?? 'Gateway request failed.'));
+    }
+
+    /**
+     * Preview / Generate an Owner Daily Executive Report SMS for a Tenant.
+     */
+    public function previewOwnerReportSms(Request $request, ManagerNotificationService $notificationService): JsonResponse
+    {
+        $validated = $request->validate([
+            'tenant_id' => 'required|exists:tenants,id',
+            'report_date' => 'nullable|date',
+        ]);
+
+        $tenant = Tenant::with('smsWallet')->findOrFail($validated['tenant_id']);
+        $tz = 'Africa/Dar_es_Salaam';
+        $reportDate = ! empty($validated['report_date'])
+            ? Carbon::parse($validated['report_date'], $tz)
+            : Carbon::now($tz)->subDay();
+
+        $report = $notificationService->buildOwnerDailySmsReport($tenant, null, $reportDate);
+        $report['wallet_balance'] = (int) ($tenant->smsWallet?->balance_credits ?? 0);
+        $report['wallet_status'] = $tenant->smsWallet?->status ?? 'inactive';
+
+        return response()->json($report);
+    }
+
+    /**
+     * Generate and dispatch Owner Daily Executive Report SMS to one Tenant or all Active Tenants.
+     */
+    public function sendOwnerReportSms(Request $request, ManagerNotificationService $notificationService): RedirectResponse
+    {
+        $validated = $request->validate([
+            'send_to_all' => 'nullable|boolean',
+            'tenant_id' => 'required_without:send_to_all|nullable|exists:tenants,id',
+            'report_date' => 'nullable|date',
+            'phone' => 'nullable|string|max:40',
+            'custom_message' => 'nullable|string|max:1000',
+            'billing_mode' => 'nullable|in:wallet_with_master_fallback,wallet_only,master_only',
+        ]);
+
+        $tz = 'Africa/Dar_es_Salaam';
+        $reportDate = ! empty($validated['report_date'])
+            ? Carbon::parse($validated['report_date'], $tz)
+            : Carbon::now($tz)->subDay();
+        $reportDateStr = $reportDate->toDateString();
+        $billingMode = $validated['billing_mode'] ?? 'wallet_with_master_fallback';
+        $sendToAll = (bool) ($validated['send_to_all'] ?? false);
+        $userId = $request->user()?->id;
+
+        if ($sendToAll) {
+            $tenants = Tenant::where('is_active', true)->get();
+            $sentCount = 0;
+            $skippedCount = 0;
+            $errors = [];
+
+            foreach ($tenants as $tenant) {
+                $report = $notificationService->buildOwnerDailySmsReport($tenant, null, $reportDate);
+                $phones = $report['owner']['phones'] ?? [];
+
+                if (empty($phones)) {
+                    $skippedCount++;
+                    continue;
+                }
+
+                $res = $notificationService->dispatchOwnerReportSms(
+                    tenant: $tenant,
+                    message: $report['sms_text'],
+                    phones: $phones,
+                    sentByUserId: $userId,
+                    billingMode: $billingMode,
+                    contextType: 'owner_daily_report',
+                    reportDateStr: $reportDateStr
+                );
+
+                if ($res['success']) {
+                    $sentCount++;
+                } else {
+                    $errors[] = "{$tenant->name}: ".implode('; ', $res['errors'] ?? ['Failed']);
+                }
+            }
+
+            if ($sentCount > 0) {
+                $summary = "Owner report SMS dispatched to {$sentCount} tenant(s) for {$reportDateStr}.";
+                if ($skippedCount > 0) {
+                    $summary .= " ({$skippedCount} skipped without owner phone)";
+                }
+                if (! empty($errors)) {
+                    $summary .= ' Warnings: '.implode(' | ', $errors);
+                }
+
+                return redirect()->back()->with('success', $summary);
+            }
+
+            $errDetail = ! empty($errors) ? implode(' | ', $errors) : 'No active tenants had an owner phone number configured.';
+
+            return redirect()->back()->with('error', 'Bulk Owner Report SMS failed: '.$errDetail);
+        }
+
+        $tenant = Tenant::findOrFail($validated['tenant_id']);
+        $report = $notificationService->buildOwnerDailySmsReport($tenant, null, $reportDate);
+        $message = ! empty($validated['custom_message']) ? trim($validated['custom_message']) : $report['sms_text'];
+
+        $phones = ! empty($validated['phone'])
+            ? array_values(array_filter(array_map('trim', preg_split('/[,;\n]+/', $validated['phone']))))
+            : ($report['owner']['phones'] ?? []);
+
+        if (empty($phones)) {
+            return redirect()->back()->with('error', "No owner phone number found for {$tenant->name}. Please enter a phone number.");
+        }
+
+        $result = $notificationService->dispatchOwnerReportSms(
+            tenant: $tenant,
+            message: $message,
+            phones: $phones,
+            sentByUserId: $userId,
+            billingMode: $billingMode,
+            contextType: 'owner_daily_report',
+            reportDateStr: $reportDateStr
+        );
+
+        if ($result['success']) {
+            return redirect()->back()->with(
+                'success',
+                "Report SMS for {$tenant->name} ({$report['report_date_display']}) sent to ".implode(', ', $phones)." [{$result['billing_used']}]."
+            );
+        }
+
+        return redirect()->back()->with(
+            'error',
+            'Failed to send Owner Report SMS: '.implode('; ', $result['errors'] ?? ['Gateway error'])
+        );
     }
 
     /**

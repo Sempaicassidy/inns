@@ -8,10 +8,14 @@ use App\Models\PosOrder;
 use App\Models\Property;
 use App\Models\Reservation;
 use App\Models\Room;
+use App\Models\SmsMessage;
+use App\Models\SmsWallet;
 use App\Models\Tenant;
+use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use Throwable;
 
 class ManagerNotificationService
@@ -209,11 +213,14 @@ class ManagerNotificationService
     /**
      * Aggregate Live Daily Performance Data for Morning / Scheduled Daily Report
      */
-    public function aggregateDailyReportData(string $tenantId, ?string $propertyId = null, ?Carbon $targetDate = null): array
+    public function aggregateDailyReportData(string $tenantId, ?string $propertyId = null, ?Carbon $targetDate = null, string $timezone = 'Africa/Dar_es_Salaam'): array
     {
-        $date = $targetDate ?? Carbon::today();
+        $tz = $timezone ?: 'Africa/Dar_es_Salaam';
+        $date = $targetDate ? $targetDate->copy()->timezone($tz) : Carbon::now($tz);
         $dateString = $date->toDateString();
-        $nowFormatted = Carbon::now()->format('d/m/Y H:i');
+        $utcStart = $date->copy()->startOfDay()->utc();
+        $utcEnd = $date->copy()->endOfDay()->utc();
+        $nowFormatted = Carbon::now($tz)->format('d/m/Y H:i');
 
         $property = $propertyId ? Property::find($propertyId) : Property::where('tenant_id', $tenantId)->first();
         $propertyName = $property?->name ?? 'THE INNS Property';
@@ -231,10 +238,10 @@ class ManagerNotificationService
 
         $occupancyRate = $totalRooms > 0 ? round(($occupiedRooms / $totalRooms) * 100, 1) : 0;
 
-        // In-House & Reservations for today
+        // In-House & Reservations for target date
         $reservationsToday = Reservation::where('tenant_id', $tenantId)
             ->when($propertyId, fn ($q) => $q->where('property_id', $propertyId))
-            ->whereDate('created_at', $dateString)
+            ->whereBetween('created_at', [$utcStart, $utcEnd])
             ->count();
 
         $arrivalsExpected = Reservation::where('tenant_id', $tenantId)
@@ -247,26 +254,26 @@ class ManagerNotificationService
             ->whereDate('check_out', $dateString)
             ->count();
 
-        // 2. Financial Collections - Room Accommodation Today
+        // 2. Financial Collections - Room Accommodation
         $roomPaymentsTodayMinor = (int) Payment::where('tenant_id', $tenantId)
-            ->whereDate('created_at', $dateString)
+            ->whereBetween('created_at', [$utcStart, $utcEnd])
             ->where('status', 'confirmed')
             ->sum('amount_minor');
 
-        // 3. Restaurant POS Sales Today
+        // 3. Restaurant POS Sales
         $restaurantOrdersToday = PosOrder::where('tenant_id', $tenantId)
             ->where('outlet_type', 'restaurant')
-            ->whereDate('created_at', $dateString);
+            ->whereBetween('created_at', [$utcStart, $utcEnd]);
 
         $restaurantOrdersCount = (clone $restaurantOrdersToday)->count();
         $restaurantRevenueMinor = (int) (clone $restaurantOrdersToday)
             ->whereIn('payment_status', ['paid', 'posted_to_room'])
             ->sum('total_minor');
 
-        // 4. Grocery Minimart POS Sales Today
+        // 4. Grocery Minimart POS Sales
         $groceryOrdersToday = PosOrder::where('tenant_id', $tenantId)
             ->where('outlet_type', 'grocery')
-            ->whereDate('created_at', $dateString);
+            ->whereBetween('created_at', [$utcStart, $utcEnd]);
 
         $groceryOrdersCount = (clone $groceryOrdersToday)->count();
         $groceryRevenueMinor = (int) (clone $groceryOrdersToday)
@@ -276,9 +283,9 @@ class ManagerNotificationService
         // 5. Total Daily Revenue (Rooms + Restaurant + Grocery)
         $totalDailyGrossRevenueMinor = $roomPaymentsTodayMinor + $restaurantRevenueMinor + $groceryRevenueMinor;
 
-        // Payment Methods Breakdown for today
+        // Payment Methods Breakdown
         $paymentsByMethod = Payment::where('tenant_id', $tenantId)
-            ->whereDate('created_at', $dateString)
+            ->whereBetween('created_at', [$utcStart, $utcEnd])
             ->where('status', 'confirmed')
             ->selectRaw('payment_method, sum(amount_minor) as total_amount')
             ->groupBy('payment_method')
@@ -289,8 +296,10 @@ class ManagerNotificationService
             'tenantId' => $tenantId,
             'propertyId' => $propertyId,
             'propertyName' => $propertyName,
+            'reportDateIso' => $dateString,
             'reportDate' => $date->format('d/m/Y'),
             'generatedAt' => $nowFormatted,
+            'timezone' => $tz,
             'rooms' => [
                 'total' => $totalRooms,
                 'occupied' => $occupiedRooms,
@@ -323,6 +332,296 @@ class ManagerNotificationService
                 'totalGrossFormatted' => number_format($totalDailyGrossRevenueMinor / 100),
                 'byMethod' => $paymentsByMethod,
             ],
+        ];
+    }
+
+    /**
+     * Resolve the owner phone numbers & contact metadata for a given tenant.
+     *
+     * Priority:
+     *  1. Active users on the tenant with role/roles containing owner, md, managing_director
+     *  2. Tenant settings phone ($tenant->settings['phone'])
+     *  3. Main/active Property phone ($property->phone)
+     *  4. ManagerNotificationSetting configured phone numbers
+     *
+     * @return array{owner_name: string, phones: array<int, string>, source: string}
+     */
+    public function resolveOwnerRecipients(Tenant $tenant, ?string $propertyId = null): array
+    {
+        $ownerRoles = ['owner', 'md', 'managing_director'];
+        $tenantUsers = User::where('tenant_id', $tenant->id)
+            ->where(function ($q) {
+                $q->where('status', 'active')->orWhereNull('status');
+            })
+            ->get(['id', 'name', 'role', 'roles', 'phone']);
+
+        $ownerUsers = $tenantUsers->filter(function (User $u) use ($ownerRoles) {
+            if (in_array($u->role, $ownerRoles, true)) {
+                return true;
+            }
+            $rolesList = is_array($u->roles) ? $u->roles : [];
+
+            return count(array_intersect($rolesList, $ownerRoles)) > 0;
+        })->values();
+
+        $ownerName = $ownerUsers->first()?->name ?: ($tenant->name.' Owner');
+
+        $ownerPhones = $ownerUsers
+            ->pluck('phone')
+            ->filter(fn ($p) => is_string($p) && trim($p) !== '')
+            ->map(fn ($p) => trim((string) $p))
+            ->unique()
+            ->values()
+            ->all();
+
+        if (! empty($ownerPhones)) {
+            return [
+                'owner_name' => $ownerName,
+                'phones' => $ownerPhones,
+                'source' => 'owner_user',
+            ];
+        }
+
+        $settingsPhone = trim((string) ($tenant->settings['phone'] ?? ''));
+        if ($settingsPhone !== '') {
+            return [
+                'owner_name' => $ownerName,
+                'phones' => [$settingsPhone],
+                'source' => 'tenant_settings',
+            ];
+        }
+
+        $property = $propertyId
+            ? Property::where('tenant_id', $tenant->id)->find($propertyId)
+            : Property::where('tenant_id', $tenant->id)->orderByDesc('is_main')->first();
+
+        $propertyPhone = trim((string) ($property?->phone ?? ''));
+        if ($propertyPhone !== '') {
+            return [
+                'owner_name' => $ownerName,
+                'phones' => [$propertyPhone],
+                'source' => 'property_phone',
+            ];
+        }
+
+        $setting = ManagerNotificationSetting::where('tenant_id', $tenant->id)
+            ->where('is_active', true)
+            ->first();
+
+        $settingPhones = $setting ? $setting->getAllPhoneNumbers() : [];
+        if (! empty($settingPhones)) {
+            return [
+                'owner_name' => $setting->manager_name ?: $ownerName,
+                'phones' => $settingPhones,
+                'source' => 'notification_settings',
+            ];
+        }
+
+        return [
+            'owner_name' => $ownerName,
+            'phones' => [],
+            'source' => 'none',
+        ];
+    }
+
+    /**
+     * Build a compact GSM-friendly Daily Executive SMS report for a Tenant Owner.
+     */
+    public function buildOwnerDailySmsReport(Tenant $tenant, ?string $propertyId = null, ?Carbon $reportDate = null): array
+    {
+        $property = $propertyId
+            ? Property::where('tenant_id', $tenant->id)->find($propertyId)
+            : Property::where('tenant_id', $tenant->id)->orderByDesc('is_main')->first();
+
+        $tz = $property?->timezone ?: 'Africa/Dar_es_Salaam';
+        $targetDate = $reportDate ? $reportDate->copy()->timezone($tz) : Carbon::now($tz)->subDay();
+
+        $data = $this->aggregateDailyReportData((string) $tenant->id, $property?->id, $targetDate, $tz);
+        $brand = trim((string) ($tenant->settings['system_name'] ?? $tenant->name ?? $data['propertyName']));
+        $owner = $this->resolveOwnerRecipients($tenant, $property?->id);
+
+        $smsText = "{$brand} Report ({$data['reportDate']}):\n"
+            ."Rooms: {$data['rooms']['occupied']}/{$data['rooms']['total']} Occ ({$data['rooms']['occupancyRate']}%)\n"
+            ."Room Rev: TZS {$data['revenue']['roomFormatted']}\n"
+            ."Restaurant: TZS {$data['restaurant']['revenueFormatted']} ({$data['restaurant']['ordersCount']})\n"
+            ."Supermarket: TZS {$data['grocery']['revenueFormatted']} ({$data['grocery']['ordersCount']})\n"
+            ."Total Rev: TZS {$data['revenue']['totalGrossFormatted']}\n"
+            ."Time: {$data['generatedAt']} EAT";
+
+        $segmentInfo = $this->smsService->calculateSegments($smsText);
+
+        return [
+            'tenant_id' => $tenant->id,
+            'tenant_name' => $tenant->name,
+            'property_id' => $property?->id,
+            'property_name' => $data['propertyName'],
+            'report_date' => $data['reportDateIso'],
+            'report_date_display' => $data['reportDate'],
+            'timezone' => $tz,
+            'owner' => $owner,
+            'metrics' => $data,
+            'sms_text' => $smsText,
+            'characters' => (int) ($segmentInfo['characters'] ?? mb_strlen($smsText)),
+            'segments' => (int) ($segmentInfo['segments'] ?? 1),
+        ];
+    }
+
+    /**
+     * Dispatch an Owner Daily Report SMS using Tenant Wallet (with optional Master Gateway fallback)
+     * and persist an audit row in sms_messages.
+     *
+     * @param  array<int, string>  $phones
+     */
+    public function dispatchOwnerReportSms(
+        Tenant $tenant,
+        string $message,
+        array $phones,
+        ?int $sentByUserId = null,
+        string $billingMode = 'wallet_with_master_fallback',
+        string $contextType = 'owner_daily_report',
+        ?string $reportDateStr = null
+    ): array {
+        $cleanPhones = array_values(array_unique(array_filter(array_map(
+            fn ($p) => trim((string) $p),
+            $phones
+        ))));
+
+        if (empty($cleanPhones)) {
+            return [
+                'success' => false,
+                'sent_count' => 0,
+                'failed_count' => 0,
+                'billing_used' => 'none',
+                'errors' => ["No owner phone number found for {$tenant->name}."],
+            ];
+        }
+
+        $property = Property::where('tenant_id', $tenant->id)->orderByDesc('is_main')->first();
+        $segments = (int) ($this->smsService->calculateSegments($message)['segments'] ?? 1);
+        $sentCount = 0;
+        $failedCount = 0;
+        $billingUsed = [];
+        $errors = [];
+
+        foreach ($cleanPhones as $rawPhone) {
+            $normalized = $this->smsService->normalizePhoneNumber($rawPhone);
+            $wallet = SmsWallet::where('tenant_id', $tenant->id)->first();
+            $canBillWallet = $billingMode !== 'master_only'
+                && $wallet
+                && $wallet->status === 'active'
+                && (int) $wallet->balance_credits >= $segments;
+
+            if ($canBillWallet) {
+                $debit = $this->walletService->debitForMessage(
+                    tenantId: (string) $tenant->id,
+                    recipientPhone: $normalized,
+                    messageText: $message,
+                    segments: $segments,
+                    senderId: null,
+                    propertyId: $property?->id,
+                    contextType: $contextType,
+                    contextId: $reportDateStr,
+                    performedByUserId: $sentByUserId,
+                    provider: 'darsms'
+                );
+
+                if (! ($debit['success'] ?? false)) {
+                    $failedCount++;
+                    $errors[] = "{$rawPhone}: ".($debit['error'] ?? 'Wallet debit failed');
+                    continue;
+                }
+
+                $smsRecord = $debit['message'];
+
+                try {
+                    $res = $this->smsService->sendSms($normalized, $message);
+                    if ($res['success'] ?? false) {
+                        $this->walletService->finalizeMessage(
+                            $smsRecord,
+                            'sent',
+                            $res['message_id'] ?? null,
+                            $res['description'] ?? null
+                        );
+                        $sentCount++;
+                        $billingUsed[] = 'tenant_wallet';
+                    } else {
+                        $err = $res['error'] ?? $res['description'] ?? 'Gateway rejected SMS';
+                        $this->walletService->finalizeMessage($smsRecord, 'failed', null, null, $err);
+                        $failedCount++;
+                        $errors[] = "{$rawPhone}: {$err}";
+                    }
+                } catch (Throwable $e) {
+                    $this->walletService->finalizeMessage($smsRecord, 'failed', null, null, $e->getMessage());
+                    $failedCount++;
+                    $errors[] = "{$rawPhone}: {$e->getMessage()}";
+                }
+
+                continue;
+            }
+
+            if ($billingMode === 'wallet_only') {
+                $failedCount++;
+                $available = (int) ($wallet?->balance_credits ?? 0);
+                $errors[] = "{$rawPhone}: Insufficient tenant SMS credits (required {$segments}, available {$available}).";
+                continue;
+            }
+
+            // Platform Master Gateway dispatch (wallet_with_master_fallback or master_only)
+            $creds = $this->smsService->getCredentials();
+            $smsRecord = SmsMessage::create([
+                'tenant_id' => $tenant->id,
+                'property_id' => $property?->id,
+                'sms_wallet_id' => $wallet?->id,
+                'recipient_phone' => $normalized,
+                'message' => $message,
+                'sender_id' => $creds['sender_id'] ?: 'DARSMS',
+                'characters_count' => mb_strlen($message),
+                'segments_count' => $segments,
+                'credits_deducted' => 0,
+                'provider' => 'darsms_master',
+                'status' => 'queued',
+                'context_type' => $contextType,
+                'context_id' => $reportDateStr,
+                'idempotency_key' => (string) Str::uuid(),
+                'sent_by_user_id' => $sentByUserId,
+            ]);
+
+            try {
+                $res = $this->smsService->sendSms($normalized, $message);
+                if ($res['success'] ?? false) {
+                    $smsRecord->update([
+                        'status' => 'sent',
+                        'provider_message_id' => $res['message_id'] ?? null,
+                        'status_description' => $res['description'] ?? 'Sent via Platform Master Gateway',
+                        'sent_at' => now(),
+                    ]);
+                    $sentCount++;
+                    $billingUsed[] = 'master_gateway';
+                } else {
+                    $err = $res['error'] ?? $res['description'] ?? 'Gateway rejected SMS';
+                    $smsRecord->update([
+                        'status' => 'failed',
+                        'error_message' => $err,
+                    ]);
+                    $failedCount++;
+                    $errors[] = "{$rawPhone}: {$err}";
+                }
+            } catch (Throwable $e) {
+                $smsRecord->update([
+                    'status' => 'failed',
+                    'error_message' => $e->getMessage(),
+                ]);
+                $failedCount++;
+                $errors[] = "{$rawPhone}: {$e->getMessage()}";
+            }
+        }
+
+        return [
+            'success' => $sentCount > 0,
+            'sent_count' => $sentCount,
+            'failed_count' => $failedCount,
+            'billing_used' => ! empty($billingUsed) ? implode(', ', array_unique($billingUsed)) : 'none',
+            'errors' => $errors,
         ];
     }
 

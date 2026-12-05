@@ -420,6 +420,8 @@ Route::middleware(['auth', 'verified', 'tenant.isolation'])->group(function () {
         Route::post('/saas-admin/sms/issue', [SaasAdminController::class, 'issueSms'])->name('saas-admin.sms.issue');
         Route::post('/saas-admin/sms/provider', [SaasAdminController::class, 'updateSmsProvider'])->name('saas-admin.sms.provider.update');
         Route::post('/saas-admin/sms/test', [SaasAdminController::class, 'testSmsProvider'])->name('saas-admin.sms.test');
+        Route::post('/saas-admin/sms/owner-report/preview', [SaasAdminController::class, 'previewOwnerReportSms'])->name('saas-admin.sms.owner-report.preview');
+        Route::post('/saas-admin/sms/owner-report/send', [SaasAdminController::class, 'sendOwnerReportSms'])->name('saas-admin.sms.owner-report.send');
 
         // WhatsApp
         Route::post('/saas-admin/whatsapp/settings', [SaasAdminController::class, 'updateWhatsAppSettings'])->name('saas-admin.whatsapp.settings.update');

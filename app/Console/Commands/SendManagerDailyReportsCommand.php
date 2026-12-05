@@ -31,7 +31,7 @@ class SendManagerDailyReportsCommand extends Command
         $force = (bool) $this->option('force');
         $tenantId = $this->option('tenant');
 
-        $now = Carbon::now();
+        $now = Carbon::now('Africa/Dar_es_Salaam');
         $currentTime = $now->format('H:i');
         $todayDate = $now->toDateString();
 

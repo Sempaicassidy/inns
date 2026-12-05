@@ -2,10 +2,12 @@
 
 namespace App\Http\Requests\Auth;
 
+use App\Models\MarketplaceCustomer;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -61,21 +63,51 @@ class LoginRequest extends FormRequest
         $password = (string) $this->input('password');
         $remember = $this->boolean('remember');
 
-        // Gracefully attempt authentication by email first, then by username
+        // 1. Attempt authentication for Staff / Super Admin (User model)
         $authenticated = Auth::attempt(['email' => $login, 'password' => $password], $remember);
         if (! $authenticated) {
             $authenticated = Auth::attempt(['username' => $login, 'password' => $password], $remember);
         }
 
-        if (! $authenticated) {
-            RateLimiter::hit($this->throttleKey());
+        if ($authenticated) {
+            $user = Auth::user();
+            if ($user && $user->status !== 'active') {
+                Auth::logout();
+                RateLimiter::hit($this->throttleKey());
 
-            throw ValidationException::withMessages([
-                'email' => trans('auth.failed'),
-            ]);
+                throw ValidationException::withMessages([
+                    'email' => ['This account is suspended or inactive. Please contact system administrator.'],
+                ]);
+            }
+
+            RateLimiter::clear($this->throttleKey());
+
+            return;
         }
 
-        RateLimiter::clear($this->throttleKey());
+        // 2. Multi-Login Fallback: Check Marketplace Customer (Public Guest model)
+        $customer = MarketplaceCustomer::where('email', $login)->first();
+        if ($customer && Hash::check($password, $customer->password)) {
+            if (! $customer->is_active) {
+                RateLimiter::hit($this->throttleKey());
+
+                throw ValidationException::withMessages([
+                    'email' => ['This customer account has been deactivated. Please contact customer support.'],
+                ]);
+            }
+
+            session(['marketplace_customer' => $customer]);
+            RateLimiter::clear($this->throttleKey());
+
+            return;
+        }
+
+        // 3. Failed both Staff and Guest authentication
+        RateLimiter::hit($this->throttleKey());
+
+        throw ValidationException::withMessages([
+            'email' => trans('auth.failed'),
+        ]);
     }
 
     /**

@@ -10,10 +10,13 @@ use App\Http\Controllers\FolioController;
 use App\Http\Controllers\FrontOfficeReportController;
 use App\Http\Controllers\GroceryController;
 use App\Http\Controllers\GuestController;
+use App\Http\Controllers\HaulaSuperAdminMarketplaceController;
 use App\Http\Controllers\HousekeepingController;
 use App\Http\Controllers\HrController;
 use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\ManagerNotificationController;
+use App\Http\Controllers\MarketplaceController;
+use App\Http\Controllers\MarketplaceCustomerController;
 use App\Http\Controllers\NightAuditController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\OccurrenceBookController;
@@ -26,24 +29,17 @@ use App\Http\Controllers\ReservationController;
 use App\Http\Controllers\RestaurantController;
 use App\Http\Controllers\RoomTypeController;
 use App\Http\Controllers\SaasAdminController;
-use App\Http\Controllers\TenantInspectionController;
 use App\Http\Controllers\SpreadsheetDataEntryController;
+use App\Http\Controllers\TenantInspectionController;
+use App\Http\Controllers\TenantMarketplaceController;
 use App\Http\Controllers\TenantRoleController;
 use App\Http\Controllers\TenantSettingsController;
 use App\Http\Controllers\WhatsAppController;
+use App\Services\MarketplacePaymentService;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
-use Inertia\Inertia;
 
-Route::get('/', function () {
-    $cachedCms = cache('cms_landing_settings', []);
-
-    return Inertia::render('Welcome', [
-        'canLogin' => Route::has('login'),
-        'canRegister' => Route::has('register'),
-        'user' => auth()->user(),
-        'cms_content' => $cachedCms,
-    ]);
-})->name('home');
+Route::get('/', [MarketplaceController::class, 'index'])->name('home');
 
 Route::get('/request-demo', function () {
     return redirect('/#request-demo');
@@ -106,6 +102,62 @@ Route::get('/inns/build/assets/{file}', function ($file) {
     return file_exists($path) ? response()->file($path) : abort(404);
 })->where('file', '.*');
 
+// ==========================================
+// THE INNS — GLOBAL HOTEL BOOKING MARKETPLACE
+// ==========================================
+Route::prefix('marketplace')->name('marketplace.')->group(function () {
+    // Public Discovery & Booking
+    Route::get('/', [MarketplaceController::class, 'index'])->name('index');
+    Route::get('/search', [MarketplaceController::class, 'search'])->name('search');
+    Route::get('/hotels/{slug}', [MarketplaceController::class, 'show'])->name('hotel');
+    Route::get('/hotel/{slug}', [MarketplaceController::class, 'show'])->name('hotel.alias');
+    Route::get('/hotels/{slug}/room-selection', fn ($slug) => redirect()->to(route('marketplace.hotel', ['slug' => $slug]).'#room-selection'))->name('hotels.room-selection');
+    Route::get('/hotel/{slug}/room-selection', fn ($slug) => redirect()->to(route('marketplace.hotel', ['slug' => $slug]).'#room-selection'))->name('hotel.room-selection');
+    Route::get('/hotels/{slug}/rooms', fn ($slug) => redirect()->to(route('marketplace.hotel', ['slug' => $slug]).'#room-selection'))->name('hotels.rooms');
+    Route::get('/hotel/{slug}/rooms', fn ($slug) => redirect()->to(route('marketplace.hotel', ['slug' => $slug]).'#room-selection'))->name('hotel.rooms');
+    Route::get('/hotels/{listing}/rooms/{roomType}', [MarketplaceController::class, 'roomDetails'])->name('room');
+    Route::get('/hotel/{listing}/rooms/{roomType}', [MarketplaceController::class, 'roomDetails'])->name('room.alias');
+    Route::get('/checkout', [MarketplaceController::class, 'checkout'])->name('checkout');
+    Route::post('/checkout/hold', [MarketplaceController::class, 'initiatePayment'])->name('checkout.hold');
+    Route::post('/checkout/pay', [MarketplaceController::class, 'processPayment'])->name('checkout.pay');
+    Route::get('/checkout/status/{transactionRef}', [MarketplaceController::class, 'checkStatus'])->name('checkout.status');
+    Route::post('/checkout/verify-pin', [MarketplaceController::class, 'verifyPin'])->name('checkout.verify-pin');
+    Route::post('/checkout/cancel', [MarketplaceController::class, 'cancelPayment'])->name('checkout.cancel');
+    Route::get('/booking/confirmation/{refNo}', [MarketplaceController::class, 'confirmation'])->name('confirmation');
+    Route::get('/support', [MarketplaceController::class, 'support'])->name('support');
+
+    // Customer Portal & Authentication
+    Route::get('/customer/register', [MarketplaceCustomerController::class, 'showRegister'])->name('customer.register');
+    Route::post('/customer/register', [MarketplaceCustomerController::class, 'register'])->name('customer.register.post');
+    Route::get('/customer/login', [MarketplaceCustomerController::class, 'showLogin'])->name('customer.login');
+    Route::post('/customer/login', [MarketplaceCustomerController::class, 'login'])->name('customer.login.post');
+    Route::post('/customer/logout', [MarketplaceCustomerController::class, 'logout'])->name('customer.logout');
+    Route::get('/customer/bookings', [MarketplaceCustomerController::class, 'bookings'])->name('customer.bookings');
+    Route::post('/customer/bookings/{refNo}/cancel', [MarketplaceCustomerController::class, 'cancelBooking'])->name('customer.cancel');
+});
+
+// Trusted Payment Webhook Endpoint
+Route::post('/api/marketplace/payments/webhook', function (Request $request) {
+    $service = app(MarketplacePaymentService::class);
+    $provider = $request->input('provider', 'simulation');
+    $payload = $request->all();
+    $signature = $request->header('X-Marketplace-Signature') ?? $request->input('signature');
+    $result = $service->processPaymentWebhook($provider, $payload, $signature);
+
+    return response()->json($result, $result['success'] ? 200 : 422);
+})->name('marketplace.webhook');
+
+// Root aliases & convenience redirects
+Route::get('/hotels/{slug}', fn ($slug) => redirect()->route('marketplace.hotel', ['slug' => $slug]));
+Route::get('/hotel/{slug}', fn ($slug) => redirect()->route('marketplace.hotel', ['slug' => $slug]));
+Route::get('/hotels/{slug}/room-selection', fn ($slug) => redirect()->to(route('marketplace.hotel', ['slug' => $slug]).'#room-selection'));
+Route::get('/hotel/{slug}/room-selection', fn ($slug) => redirect()->to(route('marketplace.hotel', ['slug' => $slug]).'#room-selection'));
+Route::get('/hotels/{slug}/rooms', fn ($slug) => redirect()->to(route('marketplace.hotel', ['slug' => $slug]).'#room-selection'));
+Route::get('/hotel/{slug}/rooms', fn ($slug) => redirect()->to(route('marketplace.hotel', ['slug' => $slug]).'#room-selection'));
+Route::get('/checkout', fn (Illuminate\Http\Request $request) => redirect()->to(route('marketplace.checkout', $request->query())));
+Route::get('/checkout/status/{transactionRef}', fn ($transactionRef) => redirect()->route('marketplace.checkout.status', ['transactionRef' => $transactionRef]));
+Route::get('/booking/confirmation/{refNo}', fn ($refNo) => redirect()->route('marketplace.confirmation', ['refNo' => $refNo]));
+
 Route::middleware(['auth', 'verified', 'tenant.isolation'])->group(function () {
     // 1. Dashboard
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
@@ -122,6 +174,11 @@ Route::middleware(['auth', 'verified', 'tenant.isolation'])->group(function () {
     Route::post('/owner/drawings', [OwnerPortalController::class, 'recordDrawing'])->name('owner.drawings.store');
     Route::post('/owner/inspect/{property}', [OwnerPortalController::class, 'inspectBranch'])->name('owner.inspect');
     Route::post('/owner/inspect-leave', [OwnerPortalController::class, 'leaveInspectBranch'])->name('owner.inspect.leave');
+
+    // 1.02 Hotel Owner Marketplace Performance & Listing Management
+    Route::get('/owner/marketplace', [TenantMarketplaceController::class, 'dashboard'])->name('owner.marketplace.index');
+    Route::post('/owner/marketplace/listing', [TenantMarketplaceController::class, 'updateListing'])->name('owner.marketplace.listing.update');
+    Route::post('/owner/marketplace/payouts', [TenantMarketplaceController::class, 'requestPayout'])->name('owner.marketplace.payouts.store');
 
     // Manager Chain of Command Actions
     Route::post('/manager/requisitions', [DashboardController::class, 'storeRequisition'])->name('manager.requisitions.store');
@@ -221,6 +278,7 @@ Route::middleware(['auth', 'verified', 'tenant.isolation'])->group(function () {
         Route::post('/grocery/categories', [GroceryController::class, 'storeCategory'])->name('grocery.categories.store');
         Route::post('/grocery/items', [GroceryController::class, 'storeItem'])->name('grocery.items.store');
         Route::match(['put', 'patch'], '/grocery/items/{item}', [GroceryController::class, 'updateItem'])->name('grocery.items.update');
+        Route::delete('/grocery/items/{item}', [GroceryController::class, 'destroyItem'])->name('grocery.items.destroy');
         Route::post('/grocery/items/{item}/restock', [GroceryController::class, 'restock'])->name('grocery.items.restock');
         Route::post('/grocery/items/{item}/toggle-availability', [GroceryController::class, 'toggleAvailability'])->name('grocery.items.toggle');
         Route::post('/grocery/orders', [GroceryController::class, 'storeOrder'])->name('grocery.orders.store');
@@ -282,6 +340,8 @@ Route::middleware(['auth', 'verified', 'tenant.isolation'])->group(function () {
     Route::middleware(['tenant.feature:inventory', 'module.access:inventory'])->group(function () {
         Route::get('/inventory', [InventoryController::class, 'index'])->name('inventory.index');
         Route::post('/inventory/items', [InventoryController::class, 'storeItem'])->name('inventory.items.store');
+        Route::match(['put', 'patch'], '/inventory/items/{item}', [InventoryController::class, 'updateItem'])->name('inventory.items.update');
+        Route::delete('/inventory/items/{item}', [InventoryController::class, 'destroyItem'])->name('inventory.items.destroy');
         Route::post('/inventory/receive', [InventoryController::class, 'receiveStock'])->name('inventory.receive');
         Route::post('/inventory/issue', [InventoryController::class, 'issueStock'])->name('inventory.issue');
         Route::post('/inventory/adjust', [InventoryController::class, 'adjustStock'])->name('inventory.adjust');
@@ -377,6 +437,17 @@ Route::middleware(['auth', 'verified', 'tenant.isolation'])->group(function () {
 
         // Website CMS settings
         Route::post('/saas-admin/cms/update', [SaasAdminController::class, 'updateCmsSettings'])->name('saas-admin.cms.update');
+
+        // Haula Super Admin Marketplace Control Center & Commission Ecosystem
+        Route::get('/saas-admin/marketplace', [HaulaSuperAdminMarketplaceController::class, 'index'])->name('saas-admin.marketplace.index');
+        Route::post('/saas-admin/marketplace/listings/{id}/approve', [HaulaSuperAdminMarketplaceController::class, 'approveListing'])->name('saas-admin.marketplace.listings.approve');
+        Route::post('/saas-admin/marketplace/commission-rules', [HaulaSuperAdminMarketplaceController::class, 'storeCommissionRule'])->name('saas-admin.marketplace.commission-rules.store');
+        Route::post('/saas-admin/marketplace/payouts/{id}/approve', [HaulaSuperAdminMarketplaceController::class, 'approvePayout'])->name('saas-admin.marketplace.payouts.approve');
+        Route::post('/saas-admin/marketplace/reservations/{id}/refund', [HaulaSuperAdminMarketplaceController::class, 'processRefund'])->name('saas-admin.marketplace.reservations.refund');
+        Route::post('/saas-admin/marketplace/destinations', [HaulaSuperAdminMarketplaceController::class, 'storeDestination'])->name('saas-admin.marketplace.destinations.store');
+        Route::post('/saas-admin/marketplace/destinations/{id}', [HaulaSuperAdminMarketplaceController::class, 'updateDestination'])->name('saas-admin.marketplace.destinations.update');
+        Route::delete('/saas-admin/marketplace/destinations/{id}', [HaulaSuperAdminMarketplaceController::class, 'destroyDestination'])->name('saas-admin.marketplace.destinations.destroy');
+        Route::post('/saas-admin/marketplace/destinations/{id}/toggle', [HaulaSuperAdminMarketplaceController::class, 'toggleDestination'])->name('saas-admin.marketplace.destinations.toggle');
     });
 
     // 12. Night Audit

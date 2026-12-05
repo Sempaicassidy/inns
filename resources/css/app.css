@@ -47,8 +47,9 @@
 
 /* Bulletproof Isolated Receipt & Invoice Print Engine */
 @media print {
+
     /* When printing a receipt or invoice, hide ALL application UI elements */
-    body.is-printing-receipt > *:not(#the-inns-receipt-print-root) {
+    body.is-printing-receipt>*:not(#the-inns-receipt-print-root) {
         display: none !important;
         visibility: hidden !important;
     }
@@ -76,7 +77,14 @@
     }
 
     /* Fallback general print rules for Folios & Invoices */
-    nav, aside, header, .sidebar, .topbar, [role="navigation"], .print\:hidden, .no-print {
+    nav,
+    aside,
+    header,
+    .sidebar,
+    .topbar,
+    [role="navigation"],
+    .print\:hidden,
+    .no-print {
         display: none !important;
     }
 
@@ -105,6 +113,7 @@
 .no-scrollbar::-webkit-scrollbar {
     display: none;
 }
+
 .no-scrollbar {
     -ms-overflow-style: none;
     scrollbar-width: none;
@@ -132,11 +141,13 @@ html {
         background-color: #eff6ff !important;
         outline: 3px solid #2563eb !important;
     }
+
     50% {
         box-shadow: 0 0 0 10px rgba(37, 99, 235, 0.25);
         background-color: #dbeafe !important;
         outline: 4px solid #3b82f6 !important;
     }
+
     100% {
         box-shadow: 0 0 0 0 rgba(37, 99, 235, 0);
         background-color: #eff6ff !important;
@@ -151,6 +162,7 @@ html {
     z-index: 30 !important;
     transition: all 0.3s ease !important;
 }
+
 .active-press:active {
     transform: scale(0.96);
     opacity: 0.9;
@@ -160,9 +172,178 @@ html {
 .pb-safe {
     padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0.5rem));
 }
+
 .pt-safe {
     padding-top: max(0.5rem, env(safe-area-inset-top, 0.5rem));
 }
+
 .pb-dock-content {
     padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 5.5rem);
+}
+
+/* ------------------------------------------------------------------
+   Animation utilities (tailwindcss-animate compatible subset)
+   Used across Inertia pages: animate-in fade-in zoom-in-95
+   slide-in-from-* with duration-* / ease-* modifiers.
+------------------------------------------------------------------- */
+@keyframes inns-fade-in {
+    from {
+        opacity: 0;
+    }
+
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes inns-zoom-in {
+    from {
+        opacity: 0;
+        transform: scale(0.95);
+    }
+
+    to {
+        opacity: 1;
+        transform: scale(1);
+    }
+}
+
+@keyframes inns-slide-in-from-top {
+    from {
+        opacity: 0;
+        transform: translateY(-8%);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes inns-slide-in-from-bottom {
+    from {
+        opacity: 0;
+        transform: translateY(8%);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes inns-slide-in-from-right {
+    from {
+        opacity: 0;
+        transform: translateX(8%);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+@keyframes inns-slide-in-from-left {
+    from {
+        opacity: 0;
+        transform: translateX(-8%);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+.animate-in {
+    animation-duration: 200ms;
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+    animation-fill-mode: both;
+}
+
+.animate-in.fade-in,
+.fade-in {
+    animation-name: inns-fade-in;
+}
+
+.animate-in.zoom-in-95,
+.zoom-in-95 {
+    animation-name: inns-zoom-in;
+}
+
+.animate-in.slide-in-from-top,
+.slide-in-from-top {
+    animation-name: inns-slide-in-from-top;
+}
+
+.animate-in.slide-in-from-bottom,
+.slide-in-from-bottom {
+    animation-name: inns-slide-in-from-bottom;
+}
+
+.animate-in.slide-in-from-right,
+.slide-in-from-right {
+    animation-name: inns-slide-in-from-right;
+}
+
+.animate-in.slide-in-from-left,
+.slide-in-from-left {
+    animation-name: inns-slide-in-from-left;
+}
+
+/* ------------------------------------------------------------------
+   Scroll reveal — fade + gentle rise on intersection.
+   Elements opt in with .reveal; .reveal-visible is toggled by JS.
+------------------------------------------------------------------- */
+.reveal {
+    opacity: 0;
+    transform: translateY(28px);
+    transition:
+        opacity 0.7s cubic-bezier(0.16, 1, 0.3, 1),
+        transform 0.7s cubic-bezier(0.16, 1, 0.3, 1);
+    transition-delay: var(--reveal-delay, 0ms);
+    will-change: opacity, transform;
+}
+
+.reveal.reveal-visible {
+    opacity: 1;
+    transform: translateY(0);
+}
+
+.reveal.reveal-scale {
+    transform: translateY(28px) scale(0.98);
+}
+
+.reveal.reveal-scale.reveal-visible {
+    transform: translateY(0) scale(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+    .reveal,
+    .reveal.reveal-scale {
+        opacity: 1;
+        transform: none;
+        transition: none;
+    }
+
+    .animate-in,
+    .fade-in,
+    .zoom-in-95,
+    .slide-in-from-top,
+    .slide-in-from-bottom,
+    .slide-in-from-right,
+    .slide-in-from-left {
+        animation: none !important;
+    }
+
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
 }

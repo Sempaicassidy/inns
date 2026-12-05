@@ -40,6 +40,11 @@ class Expense extends Model
         ];
     }
 
+    public function property(): BelongsTo
+    {
+        return $this->belongsTo(Property::class);
+    }
+
     public function account(): BelongsTo
     {
         return $this->belongsTo(Account::class);

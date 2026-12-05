@@ -48,4 +48,9 @@ return [
         'env' => env('SWAHILIES_ENV', 'live'),
     ],
 
+    'google_maps' => [
+        'api_key' => env('GOOGLE_MAPS_API_KEY', env('VITE_GOOGLE_MAPS_API_KEY', '')),
+        'map_id' => env('GOOGLE_MAPS_MAP_ID', env('VITE_GOOGLE_MAPS_MAP_ID', '')),
+    ],
+
 ];

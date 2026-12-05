@@ -20,6 +20,7 @@ import {
     ShoppingBag,
     ShoppingCart,
     Tag,
+    Trash2,
     TrendingUp,
     Truck,
     X,
@@ -132,6 +133,7 @@ interface GroceryDashboardProps extends PageProps {
     lowStockItems?: GroceryItem[];
     recentOrders?: RecentOrder[];
     recentMovements?: StockMovementItem[];
+    canManageStock?: boolean;
 }
 
 const METHOD_LABELS: Record<string, string> = {
@@ -156,6 +158,7 @@ export default function GroceryDashboard({
     lowStockItems = [],
     recentOrders = [],
     recentMovements = [],
+    canManageStock = false,
 }: GroceryDashboardProps) {
     const [activeTab, setActiveTab] = useState<'overview' | 'inventory' | 'sales' | 'movements'>('overview');
 
@@ -163,6 +166,8 @@ export default function GroceryDashboard({
     const [isAddModalOpen, setIsAddModalOpen] = useState(false);
     const [isRestockModalOpen, setIsRestockModalOpen] = useState(false);
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+    const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+    const [isDeleting, setIsDeleting] = useState(false);
     const [selectedItemForAction, setSelectedItemForAction] = useState<GroceryItem | null>(null);
 
     // Thermal Receipt Modal
@@ -243,13 +248,16 @@ export default function GroceryDashboard({
     });
 
     const editForm = useForm({
+        pos_category_id: '',
         name: '',
         code: '',
         price: '',
         cost_price: '',
+        stock_quantity: 0,
         reorder_level: 10,
         unit: 'pcs',
         is_available: true,
+        stock_notes: '',
     });
 
     const handleAddProduct = (e: React.FormEvent) => {
@@ -291,13 +299,16 @@ export default function GroceryDashboard({
     const openEditModal = (item: GroceryItem) => {
         setSelectedItemForAction(item);
         editForm.setData({
+            pos_category_id: item.pos_category_id || '',
             name: item.name,
             code: item.code,
             price: String(item.price_minor / 100),
             cost_price: String((item.cost_price_minor || 0) / 100),
+            stock_quantity: item.stock_quantity || 0,
             reorder_level: item.reorder_level,
             unit: item.unit,
             is_available: item.is_available,
+            stock_notes: '',
         });
         setIsEditModalOpen(true);
     };
@@ -313,6 +324,24 @@ export default function GroceryDashboard({
                 setIsEditModalOpen(false);
                 setSelectedItemForAction(null);
             },
+        });
+    };
+
+    const openDeleteModal = (item: GroceryItem) => {
+        setSelectedItemForAction(item);
+        setIsDeleteModalOpen(true);
+    };
+
+    const handleDeleteConfirm = () => {
+        if (!selectedItemForAction) return;
+        setIsDeleting(true);
+        router.delete(route('grocery.items.destroy', selectedItemForAction.id), {
+            preserveScroll: true,
+            onSuccess: () => {
+                setIsDeleteModalOpen(false);
+                setSelectedItemForAction(null);
+            },
+            onFinish: () => setIsDeleting(false),
         });
     };
 
@@ -659,7 +688,7 @@ export default function GroceryDashboard({
                                                             Reorder buffer: {item.reorder_level} {item.unit}
                                                         </p>
                                                     </div>
-                                                    <div className="flex items-center gap-2">
+                                                    <div className="flex items-center gap-1.5 shrink-0">
                                                         <span
                                                             className={`text-xs font-black ${
                                                                 (item.stock_quantity || 0) <= 0 ? 'text-rose-600' : 'text-amber-600'
@@ -675,6 +704,26 @@ export default function GroceryDashboard({
                                                         >
                                                             Restock
                                                         </button>
+                                                        {canManageStock && (
+                                                            <>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => openEditModal(item)}
+                                                                    className="p-1.5 bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-blue-700 rounded-lg transition cursor-pointer"
+                                                                    title="Edit stock & product details"
+                                                                >
+                                                                    <Edit3 className="w-3.5 h-3.5" />
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => openDeleteModal(item)}
+                                                                    className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 hover:text-rose-700 rounded-lg transition cursor-pointer"
+                                                                    title="Delete stock item"
+                                                                >
+                                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                                </button>
+                                                            </>
+                                                        )}
                                                     </div>
                                                 </li>
                                             ))}
@@ -1022,14 +1071,16 @@ export default function GroceryDashboard({
                                                             >
                                                                 Restock
                                                             </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => openEditModal(item)}
-                                                                className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition cursor-pointer"
-                                                                title="Badili bei au jina"
-                                                            >
-                                                                <Edit3 className="w-3.5 h-3.5" />
-                                                            </button>
+                                                            {canManageStock && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => openEditModal(item)}
+                                                                    className="p-1.5 bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 rounded-lg transition cursor-pointer"
+                                                                    title="Edit stock, price or details"
+                                                                >
+                                                                    <Edit3 className="w-3.5 h-3.5" />
+                                                                </button>
+                                                            )}
                                                             <button
                                                                 type="button"
                                                                 onClick={() => handleToggleAvailability(item)}
@@ -1042,6 +1093,16 @@ export default function GroceryDashboard({
                                                             >
                                                                 {item.is_available ? 'Active' : 'Off'}
                                                             </button>
+                                                            {canManageStock && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => openDeleteModal(item)}
+                                                                    className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 hover:text-rose-700 rounded-lg transition cursor-pointer"
+                                                                    title="Delete stock item"
+                                                                >
+                                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                                </button>
+                                                            )}
                                                         </div>
                                                     </td>
                                                 </tr>
@@ -1454,12 +1515,15 @@ export default function GroceryDashboard({
                 </div>
             )}
 
-            {/* MODAL 3: EDIT PRICING & ITEM */}
+            {/* MODAL 3: EDIT STOCK, PRICING & ITEM */}
             {isEditModalOpen && selectedItemForAction && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-2xs p-4 overflow-y-auto">
-                    <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl animate-in zoom-in-95 duration-150">
+                    <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl animate-in zoom-in-95 duration-150">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <h3 className="font-extrabold text-lg text-slate-900">Edit Product Pricing</h3>
+                            <div>
+                                <h3 className="font-extrabold text-lg text-slate-900">Edit Stock & Product Details</h3>
+                                <p className="text-xs text-slate-500 font-semibold">{selectedItemForAction.code}</p>
+                            </div>
                             <button
                                 type="button"
                                 onClick={() => setIsEditModalOpen(false)}
@@ -1479,6 +1543,32 @@ export default function GroceryDashboard({
                                     onChange={(e) => editForm.setData('name', e.target.value)}
                                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-slate-800 focus:bg-white font-bold"
                                 />
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1">Barcode / SKU Code</label>
+                                    <input
+                                        type="text"
+                                        value={editForm.data.code}
+                                        onChange={(e) => editForm.setData('code', e.target.value)}
+                                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-slate-800 focus:bg-white font-mono"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1">Category</label>
+                                    <select
+                                        value={editForm.data.pos_category_id}
+                                        onChange={(e) => editForm.setData('pos_category_id', e.target.value)}
+                                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:bg-white font-bold"
+                                    >
+                                        {categories.map((c) => (
+                                            <option key={c.id} value={c.id}>
+                                                {c.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
                             </div>
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1505,14 +1595,25 @@ export default function GroceryDashboard({
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1">Stock Quantity</label>
+                                    <input
+                                        type="number"
+                                        required
+                                        min="0"
+                                        value={editForm.data.stock_quantity}
+                                        onChange={(e) => editForm.setData('stock_quantity', Math.max(0, Number(e.target.value)))}
+                                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-slate-900 focus:bg-white font-black"
+                                    />
+                                </div>
                                 <div>
                                     <label className="block text-xs font-bold text-slate-700 mb-1">Reorder Threshold</label>
                                     <input
                                         type="number"
-                                        min="1"
+                                        min="0"
                                         value={editForm.data.reorder_level}
-                                        onChange={(e) => editForm.setData('reorder_level', Number(e.target.value))}
+                                        onChange={(e) => editForm.setData('reorder_level', Math.max(0, Number(e.target.value)))}
                                         className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-slate-800 focus:bg-white"
                                     />
                                 </div>
@@ -1526,6 +1627,21 @@ export default function GroceryDashboard({
                                     />
                                 </div>
                             </div>
+
+                            {editForm.data.stock_quantity !== (selectedItemForAction.stock_quantity || 0) && (
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                                        Stock Adjustment Reason (Optional)
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={editForm.data.stock_notes}
+                                        onChange={(e) => editForm.setData('stock_notes', e.target.value)}
+                                        placeholder={`Stock count correction (${selectedItemForAction.stock_quantity || 0} -> ${editForm.data.stock_quantity})`}
+                                        className="w-full bg-amber-50/60 border border-amber-200 rounded-xl px-3.5 py-2 text-slate-800 focus:bg-white"
+                                    />
+                                </div>
+                            )}
 
                             <div className="flex items-center gap-2 pt-2">
                                 <input
@@ -1553,10 +1669,66 @@ export default function GroceryDashboard({
                                     disabled={editForm.processing}
                                     className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-xs cursor-pointer"
                                 >
-                                    {editForm.processing ? 'Updating...' : 'Update Details'}
+                                    {editForm.processing ? 'Updating...' : 'Update Stock & Details'}
                                 </button>
                             </div>
                         </form>
+                    </div>
+                </div>
+            )}
+
+            {/* MODAL 3b: DELETE STOCK CONFIRMATION */}
+            {isDeleteModalOpen && selectedItemForAction && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-2xs p-4 overflow-y-auto">
+                    <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl animate-in zoom-in-95 duration-150">
+                        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                            <div className="flex items-center gap-2.5 text-rose-600">
+                                <div className="w-9 h-9 rounded-xl bg-rose-50 flex items-center justify-center">
+                                    <Trash2 className="w-5 h-5" />
+                                </div>
+                                <h3 className="font-extrabold text-lg text-slate-900">Delete Stock Item</h3>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setIsDeleteModalOpen(false)}
+                                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer"
+                            >
+                                <X className="w-5 h-5" />
+                            </button>
+                        </div>
+
+                        <div className="mt-4 space-y-3 text-xs sm:text-sm text-slate-600">
+                            <p>
+                                Una uhakika unataka kufuta bidhaa <strong className="text-slate-900">{selectedItemForAction.name}</strong> ({selectedItemForAction.code}) kwenye stoo ya Super / Mini Market?
+                            </p>
+                            <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between">
+                                <span className="font-semibold text-rose-800">Stock Iliyopo Sasa:</span>
+                                <span className="font-black text-rose-900">
+                                    {selectedItemForAction.stock_quantity || 0} {selectedItemForAction.unit}
+                                </span>
+                            </div>
+                            <p className="text-xs text-slate-500">
+                                Kumbukumbu za mauzo ya awali na ripoti za ukaguzi zitaendelea kuhifadhiwa.
+                            </p>
+                        </div>
+
+                        <div className="flex justify-end gap-2 pt-4 mt-4 border-t border-slate-100">
+                            <button
+                                type="button"
+                                onClick={() => setIsDeleteModalOpen(false)}
+                                className="px-4 py-2 border border-slate-200 rounded-xl font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                disabled={isDeleting}
+                                onClick={handleDeleteConfirm}
+                                className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl shadow-xs cursor-pointer disabled:opacity-60"
+                            >
+                                {isDeleting ? 'Deleting...' : 'Delete Stock'}
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}

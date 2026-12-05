@@ -9,12 +9,13 @@
     </IfModule>
 
     RewriteEngine On
+    RewriteBase /inns/
 
     # Handle Authorization Header
     RewriteCond %{HTTP:Authorization} .
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 
-    # Transparently handle /inns/ subfolder requests on cPanel root domain
+    # Transparently handle duplicate /inns/ prefix if routed recursively
     RewriteRule ^inns/(.*)$ $1 [L,NC]
 
     # Serve public static assets directly from public/

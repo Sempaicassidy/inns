@@ -57,6 +57,11 @@ class Folio extends Model
         return $this->hasMany(FolioLine::class);
     }
 
+    public function folioLines(): HasMany
+    {
+        return $this->lines();
+    }
+
     public function payments(): HasMany
     {
         return $this->hasMany(Payment::class);

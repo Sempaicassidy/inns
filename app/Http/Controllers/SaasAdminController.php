@@ -1307,6 +1307,7 @@ class SaasAdminController extends Controller
 
         if ($result['success']) {
             $provider = $result['provider'] ?? 'SMS Gateway';
+
             return redirect()->back()->with('success', "SMS dispatched successfully via {$provider} to {$validated['phone']}! (ID: ".($result['message_id'] ?? 'OK').')');
         }
 
@@ -1554,6 +1555,7 @@ class SaasAdminController extends Controller
             'demo_cta_phone' => 'nullable|string|max:50',
             'hero_image' => 'nullable',
             'hero_slides' => 'nullable',
+            'marketplace_hero_video_url' => 'nullable|string|max:500',
         ]);
 
         $currentSettings = cache('cms_landing_settings', []);

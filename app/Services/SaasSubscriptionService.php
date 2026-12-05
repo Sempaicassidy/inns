@@ -89,7 +89,8 @@ class SaasSubscriptionService
             // Notify Super Admin
             $this->notifySuperAdmins(
                 'Tenant Subscription Activated',
-                "Tenant {$subscription->tenant->name} has activated their {$subscription->plan_code} subscription until {$expiresAt->format('d M Y')}."
+                "Tenant {$subscription->tenant->name} has activated their {$subscription->plan_code} subscription until {$expiresAt->format('d M Y')}.",
+                $subscription->tenant_id
             );
 
             return true;
@@ -206,7 +207,8 @@ class SaasSubscriptionService
 
             $this->notifySuperAdmins(
                 'Tenant Automatically Suspended',
-                "Tenant {$subscription->tenant->name} has been suspended automatically after grace period expired."
+                "Tenant {$subscription->tenant->name} has been suspended automatically after grace period expired.",
+                $subscription->tenant_id
             );
         });
     }
@@ -289,12 +291,13 @@ class SaasSubscriptionService
     /**
      * Helper to send notification to Super Admins.
      */
-    protected function notifySuperAdmins(string $title, string $message): void
+    protected function notifySuperAdmins(string $title, string $message, ?string $tenantId = null): void
     {
         $superAdmins = User::where('role', 'super_admin')->get();
+        $targetTenantId = $tenantId ?? Tenant::first()?->id;
         foreach ($superAdmins as $sa) {
             SystemNotification::create([
-                'tenant_id' => $sa->tenant_id,
+                'tenant_id' => $targetTenantId,
                 'user_id' => $sa->id,
                 'title' => $title,
                 'message' => $message,

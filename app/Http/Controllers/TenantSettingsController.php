@@ -66,9 +66,16 @@ class TenantSettingsController extends Controller
                 'vfd_is_configured' => $vfdService->isConfigured($tenant),
                 'phone' => $settings['phone'] ?? $property?->phone ?? '+255 754 000 111',
                 'email' => $settings['email'] ?? $property?->email ?? 'info@theinns.co.tz',
-                'address' => $settings['address'] ?? $property?->address ?? 'Plot 42, Safari Way, P.O. Box 1042',
-                'city' => $settings['city'] ?? $property?->city ?? 'Seronera, Serengeti',
-                'country' => $settings['country'] ?? ($property?->country ?? 'Tanzania'),
+                'address' => $property?->address ?? $settings['address'] ?? 'Plot 42, Safari Way, P.O. Box 1042',
+                'street_neighbourhood' => $property?->street_neighbourhood ?? $settings['street_neighbourhood'] ?? null,
+                'city' => $property?->city ?? $settings['city'] ?? 'Seronera, Serengeti',
+                'region' => $property?->region ?? $settings['region'] ?? 'Mara',
+                'country' => $property?->country ?? $settings['country'] ?? 'Tanzania',
+                'latitude' => $property?->latitude ?? $settings['latitude'] ?? null,
+                'longitude' => $property?->longitude ?? $settings['longitude'] ?? null,
+                'place_id' => $property?->place_id ?? $settings['place_id'] ?? null,
+                'google_maps_search_url' => $property?->google_maps_search_url,
+                'google_maps_directions_url' => $property?->google_maps_directions_url,
                 'website' => $settings['website'] ?? 'https://theinns.co.tz',
                 'receipt_header' => $settings['receipt_header'] ?? 'OFFICIAL FISCAL CASH RECEIPT / INVOICE',
                 'receipt_footer' => $settings['receipt_footer'] ?? 'Thank you for staying with us! Goods & services once paid are non-refundable. Karibu tena!',
@@ -119,8 +126,13 @@ class TenantSettingsController extends Controller
             'phone' => 'nullable|string|max:50',
             'email' => 'nullable|email|max:100',
             'address' => 'nullable|string|max:255',
+            'street_neighbourhood' => 'nullable|string|max:255',
             'city' => 'nullable|string|max:100',
+            'region' => 'nullable|string|max:100',
             'country' => 'nullable|string|max:100',
+            'latitude' => 'nullable|numeric|between:-90,90',
+            'longitude' => 'nullable|numeric|between:-180,180',
+            'place_id' => 'nullable|string|max:255',
             'website' => 'nullable|string|max:150',
             'receipt_header' => 'nullable|string|max:150',
             'receipt_footer' => 'nullable|string|max:500',
@@ -181,14 +193,35 @@ class TenantSettingsController extends Controller
             $taxConfig['vfd_device_id'] = $validated['vfd_device_id'] ?? null;
 
             $property->update([
+                'name' => $validated['system_name'] ?: $validated['name'],
                 'phone' => $validated['phone'] ?? $property->phone,
                 'email' => $validated['email'] ?? $property->email,
                 'address' => $validated['address'] ?? $property->address,
+                'street_neighbourhood' => $validated['street_neighbourhood'] ?? $property->street_neighbourhood,
                 'city' => $validated['city'] ?? $property->city,
+                'region' => $validated['region'] ?? $property->region,
                 'country' => $validated['country'] ?? $property->country,
+                'latitude' => $validated['latitude'] ?? $property->latitude,
+                'longitude' => $validated['longitude'] ?? $property->longitude,
+                'place_id' => $validated['place_id'] ?? $property->place_id,
                 'currency' => $validated['currency'] ?? $property->currency,
                 'tax_config' => $taxConfig,
             ]);
+
+            // Keep marketplace listing title and slug synchronized
+            $listing = \App\Models\MarketplaceListing::where('property_id', $property->id)->first();
+            if ($listing) {
+                $baseSlug = \Illuminate\Support\Str::slug($validated['system_name'] ?: $validated['name']);
+                $existing = \App\Models\MarketplaceListing::where('slug', $baseSlug)->where('id', '!=', $listing->id)->exists();
+                $newSlug = $existing ? $baseSlug . '-' . substr($listing->id, 0, 4) : $baseSlug;
+
+                $listing->update([
+                    'title' => $validated['system_name'] ?: $validated['name'],
+                    'slug' => $newSlug,
+                    'city' => $validated['city'] ?? $listing->city,
+                    'address' => $validated['address'] ?? $listing->address,
+                ]);
+            }
         }
 
         return redirect()->back()->with('success', 'Hotel details, receipt branding, and system display name updated successfully. Changes are now active across all receipts, messages, and displays.');

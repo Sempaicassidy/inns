@@ -12,6 +12,7 @@ use App\Models\Property;
 use App\Models\Stay;
 use App\Models\StockMovement;
 use App\Models\Tenant;
+use App\Models\User;
 use App\Services\LedgerService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
@@ -22,6 +23,43 @@ use Inertia\Response;
 
 class GroceryController extends Controller
 {
+    private const STOCK_MANAGER_ROLES = [
+        'owner', 'super_admin', 'general_manager', 'manager', 'admin',
+        'storekeeper', 'procurement_manager',
+    ];
+
+    protected function canManageStock(?User $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        if ($user->isSuperAdmin() || session()->has('impersonating_original_superadmin_id')) {
+            return true;
+        }
+
+        $activeRole = $user->active_role;
+
+        if (in_array($activeRole, self::STOCK_MANAGER_ROLES, true)) {
+            return true;
+        }
+
+        if (in_array($activeRole, ['grocery_cashier', 'supermarket_cashier', 'cashier'], true)) {
+            return false;
+        }
+
+        return $user->hasPermission('grocery.inventory');
+    }
+
+    protected function denyUnlessCanManageStock(Request $request): ?RedirectResponse
+    {
+        if ($this->canManageStock($request->user())) {
+            return null;
+        }
+
+        return back()->with('error', 'Only Super / Mini Market managers are authorized to edit or delete stock.');
+    }
+
     protected function ensureDefaultGrocerySetup(string $tenantId, ?string $propertyId): void
     {
         // 1. Categories
@@ -159,7 +197,7 @@ class GroceryController extends Controller
             ->sum('total_minor');
 
         // Recent Stock Movements for Grocery
-        $movements = StockMovement::with(['posItem', 'user'])
+        $movements = StockMovement::with(['posItem' => fn ($q) => $q->withTrashed(), 'user'])
             ->where('tenant_id', $tenantId)
             ->whereNotNull('pos_item_id')
             ->latest()
@@ -246,6 +284,7 @@ class GroceryController extends Controller
             'recentOrders' => $recentOrders,
             'recentMovements' => $movements,
             'activeStays' => $activeStays,
+            'canManageStock' => $this->canManageStock($user),
         ]);
     }
 
@@ -278,8 +317,11 @@ class GroceryController extends Controller
                 'name' => $item->name,
                 'code' => $item->code ?? 'SKU-'.substr($item->id, 0, 6),
                 'price_minor' => (int) $item->price_minor,
+                'cost_price_minor' => (int) ($item->cost_price_minor ?? 0),
                 'stock_quantity' => (int) ($item->stock_quantity ?? 0),
+                'reorder_level' => (int) ($item->reorder_level ?? 10),
                 'unit' => $item->unit ?? 'pcs',
+                'is_available' => (bool) $item->is_available,
                 'category' => $item->category ? ['id' => $item->category->id, 'name' => $item->category->name] : null,
             ]);
 
@@ -341,6 +383,7 @@ class GroceryController extends Controller
                     ->whereDate('created_at', Carbon::today())
                     ->count(),
             ],
+            'canManageStock' => $this->canManageStock($user),
         ]);
     }
 
@@ -506,7 +549,7 @@ class GroceryController extends Controller
                 ];
             });
 
-        $movements = StockMovement::with(['posItem', 'user'])
+        $movements = StockMovement::with(['posItem' => fn ($q) => $q->withTrashed(), 'user'])
             ->where('tenant_id', $tenantId)
             ->whereNotNull('pos_item_id')
             ->latest()
@@ -567,6 +610,7 @@ class GroceryController extends Controller
             'recentOrders' => $recentOrders,
             'recentMovements' => $movements,
             'activeStays' => $activeStays,
+            'canManageStock' => $this->canManageStock($user),
         ]);
     }
 
@@ -621,27 +665,120 @@ class GroceryController extends Controller
 
     public function updateItem(Request $request, PosItem $item): RedirectResponse
     {
+        if ($denied = $this->denyUnlessCanManageStock($request)) {
+            return $denied;
+        }
+
+        $user = $request->user();
+        if ((string) $item->tenant_id !== (string) $user->tenant_id || $item->department !== 'grocery') {
+            abort(404);
+        }
+
         $validated = $request->validate([
+            'pos_category_id' => 'nullable|exists:pos_categories,id',
             'name' => 'required|string|max:150',
             'code' => 'nullable|string|max:50',
             'price' => 'required|numeric|min:0',
             'cost_price' => 'nullable|numeric|min:0',
+            'stock_quantity' => 'nullable|integer|min:0',
             'reorder_level' => 'nullable|integer|min:0',
             'unit' => 'nullable|string|max:30',
             'is_available' => 'nullable|boolean',
+            'stock_notes' => 'nullable|string|max:255',
         ]);
 
-        $item->update([
-            'name' => $validated['name'],
-            'code' => $validated['code'] ?? $item->code,
-            'price_minor' => (int) round($validated['price'] * 100),
-            'cost_price_minor' => isset($validated['cost_price']) ? (int) round($validated['cost_price'] * 100) : $item->cost_price_minor,
-            'reorder_level' => isset($validated['reorder_level']) ? (int) $validated['reorder_level'] : $item->reorder_level,
-            'unit' => $validated['unit'] ?? $item->unit,
-            'is_available' => $request->has('is_available') ? (bool) $request->input('is_available') : $item->is_available,
-        ]);
+        if (! empty($validated['pos_category_id'])) {
+            $categoryExists = PosCategory::where('id', $validated['pos_category_id'])
+                ->where('tenant_id', $user->tenant_id)
+                ->where('department', 'grocery')
+                ->exists();
+
+            if (! $categoryExists) {
+                return back()->withErrors(['pos_category_id' => 'Selected category is invalid for Super / Mini Market.']);
+            }
+        }
+
+        DB::transaction(function () use ($request, $validated, $item, $user) {
+            $lockedItem = PosItem::where('id', $item->id)->lockForUpdate()->firstOrFail();
+            $oldStock = (int) ($lockedItem->stock_quantity ?? 0);
+            $newStock = array_key_exists('stock_quantity', $validated) && $validated['stock_quantity'] !== null
+                ? (int) $validated['stock_quantity']
+                : $oldStock;
+
+            $newCostMinor = isset($validated['cost_price']) && $validated['cost_price'] !== ''
+                ? (int) round($validated['cost_price'] * 100)
+                : $lockedItem->cost_price_minor;
+
+            $lockedItem->update([
+                'pos_category_id' => $validated['pos_category_id'] ?: $lockedItem->pos_category_id,
+                'name' => $validated['name'],
+                'code' => ! empty($validated['code']) ? $validated['code'] : $lockedItem->code,
+                'price_minor' => (int) round($validated['price'] * 100),
+                'cost_price_minor' => $newCostMinor,
+                'stock_quantity' => $newStock,
+                'reorder_level' => isset($validated['reorder_level']) && $validated['reorder_level'] !== ''
+                    ? (int) $validated['reorder_level']
+                    : $lockedItem->reorder_level,
+                'unit' => ! empty($validated['unit']) ? $validated['unit'] : $lockedItem->unit,
+                'is_available' => $request->has('is_available') ? (bool) $request->input('is_available') : $lockedItem->is_available,
+            ]);
+
+            $delta = $newStock - $oldStock;
+            if ($delta !== 0) {
+                StockMovement::create([
+                    'tenant_id' => $lockedItem->tenant_id,
+                    'property_id' => $lockedItem->property_id,
+                    'pos_item_id' => $lockedItem->id,
+                    'movement_type' => 'stock_adjustment',
+                    'quantity' => $delta,
+                    'unit_cost_minor' => $newCostMinor,
+                    'reference_no' => 'EDIT-'.date('Ymd-His'),
+                    'notes' => ! empty($validated['stock_notes'])
+                        ? $validated['stock_notes']
+                        : "Manager edited stock ({$oldStock} -> {$newStock} {$lockedItem->unit})",
+                    'performed_by' => $user->id,
+                ]);
+            }
+        });
 
         return back()->with('success', "Grocery item '{$item->name}' updated successfully!");
+    }
+
+    public function destroyItem(Request $request, PosItem $item): RedirectResponse
+    {
+        if ($denied = $this->denyUnlessCanManageStock($request)) {
+            return $denied;
+        }
+
+        $user = $request->user();
+        if ((string) $item->tenant_id !== (string) $user->tenant_id || $item->department !== 'grocery') {
+            abort(404);
+        }
+
+        $itemName = $item->name;
+
+        DB::transaction(function () use ($item, $user) {
+            $lockedItem = PosItem::where('id', $item->id)->lockForUpdate()->firstOrFail();
+            $currentStock = (int) ($lockedItem->stock_quantity ?? 0);
+
+            if ($currentStock > 0) {
+                StockMovement::create([
+                    'tenant_id' => $lockedItem->tenant_id,
+                    'property_id' => $lockedItem->property_id,
+                    'pos_item_id' => $lockedItem->id,
+                    'movement_type' => 'stock_deleted',
+                    'quantity' => -$currentStock,
+                    'unit_cost_minor' => (int) ($lockedItem->cost_price_minor ?? 0),
+                    'reference_no' => 'DEL-'.date('Ymd-His'),
+                    'notes' => "Stock item '{$lockedItem->name}' deleted by manager",
+                    'performed_by' => $user->id,
+                ]);
+            }
+
+            $lockedItem->delete();
+        });
+
+        return back()->with('success', "Grocery stock '{$itemName}' deleted successfully!");
     }
 
     public function restock(Request $request, PosItem $item): RedirectResponse

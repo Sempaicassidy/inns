@@ -230,6 +230,7 @@ class HandleInertiaRequests extends Middleware
 
         return [
             ...parent::share($request),
+            'customer' => $request->session()->get('marketplace_customer'),
             'auth' => [
                 'user' => $user,
                 'tenant' => $tenant ? [
@@ -289,6 +290,10 @@ class HandleInertiaRequests extends Middleware
                 'error' => $request->session()->get('error'),
                 'highlight_term' => $request->session()->get('highlight_term'),
                 'sale_receipt' => $request->session()->get('sale_receipt'),
+            ],
+            'googleMaps' => [
+                'apiKey' => config('services.google_maps.api_key') ?: env('VITE_GOOGLE_MAPS_API_KEY', ''),
+                'mapId' => config('services.google_maps.map_id') ?: env('VITE_GOOGLE_MAPS_MAP_ID', ''),
             ],
         ];
     }

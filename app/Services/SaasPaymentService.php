@@ -42,9 +42,10 @@ class SaasPaymentService
 
             // Notify Super Admin of pending payment verification
             $superAdmins = User::where('role', 'super_admin')->get();
+            $notificationTenantId = $invoice->tenant_id ?? Tenant::first()?->id;
             foreach ($superAdmins as $sa) {
                 SystemNotification::create([
-                    'tenant_id' => $sa->tenant_id,
+                    'tenant_id' => $notificationTenantId,
                     'user_id' => $sa->id,
                     'title' => 'Payment Verification Required',
                     'message' => 'Payment of TZS '.number_format($amount / 100)." from {$invoice->customer_name} requires verification ({$payment->payment_reference}).",

@@ -183,6 +183,21 @@ class BranchController extends Controller
             'checkout_time' => $validated['checkout_time'] ?? $branch->checkout_time,
         ]);
 
+        // Keep marketplace listing title, slug and location synchronized
+        $listing = \App\Models\MarketplaceListing::where('property_id', $branch->id)->first();
+        if ($listing) {
+            $baseSlug = \Illuminate\Support\Str::slug($validated['name']);
+            $existing = \App\Models\MarketplaceListing::where('slug', $baseSlug)->where('id', '!=', $listing->id)->exists();
+            $newSlug = $existing ? $baseSlug . '-' . substr($listing->id, 0, 4) : $baseSlug;
+
+            $listing->update([
+                'title' => $validated['name'],
+                'slug' => $newSlug,
+                'city' => $validated['city'] ?? $listing->city,
+                'address' => $validated['address'] ?? $listing->address,
+            ]);
+        }
+
         return back()->with('success', "Branch '{$branch->name}' updated successfully!");
     }
 

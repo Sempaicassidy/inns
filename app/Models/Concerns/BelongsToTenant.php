@@ -20,9 +20,26 @@ trait BelongsToTenant
         });
 
         static::addGlobalScope('tenant', function (Builder $builder) {
-            if (auth()->check() && ! auth()->user()->isSuperAdmin() && auth()->user()->tenant_id) {
-                $builder->where($builder->qualifyColumn('tenant_id'), auth()->user()->tenant_id);
+            if (! auth()->check() || auth()->user()->isSuperAdmin() || ! auth()->user()->tenant_id) {
+                return;
             }
+
+            // Public marketplace routes are cross-tenant by design: published
+            // listings from every tenant must be visible to any visitor,
+            // including authenticated hotel staff browsing the marketplace.
+            // Tenant isolation is preserved on all non-marketplace routes.
+            if (
+                request()->routeIs('marketplace.*') ||
+                request()->routeIs('home') ||
+                request()->is('marketplace*') ||
+                request()->is('hotels*') ||
+                request()->is('hotel*') ||
+                request()->is('/')
+            ) {
+                return;
+            }
+
+            $builder->where($builder->qualifyColumn('tenant_id'), auth()->user()->tenant_id);
         });
     }
 

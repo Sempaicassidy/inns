@@ -379,6 +379,129 @@ class OwnerDashboardAnalyticsTest extends TestCase
         }
     }
 
+    public function test_all_twelve_hospitality_reports_rendered_with_populated_records(): void
+    {
+        $today = Carbon::today();
+
+        $guest = Guest::create([
+            'tenant_id' => $this->tenantA->id,
+            'first_name' => 'Amina',
+            'last_name' => 'Salum',
+            'email' => 'amina@example.com',
+            'phone' => '+255712000002',
+        ]);
+
+        $reservation = Reservation::create([
+            'tenant_id' => $this->tenantA->id,
+            'property_id' => $this->propertyA1->id,
+            'guest_id' => $guest->id,
+            'ref_no' => 'RES-2026-099',
+            'check_in' => $today->toDateString(),
+            'check_out' => $today->copy()->addDays(2)->toDateString(),
+            'status' => 'checked_in',
+            'total_minor' => 25000000,
+        ]);
+
+        $folio = Folio::create([
+            'tenant_id' => $this->tenantA->id,
+            'property_id' => $this->propertyA1->id,
+            'reservation_id' => $reservation->id,
+            'owner_type' => 'guest',
+            'owner_id' => $guest->id,
+            'folio_number' => 'FOL-202',
+            'status' => 'open',
+            'total_charges_minor' => 25000000,
+            'total_payments_minor' => 15000000,
+            'balance_minor' => 10000000,
+        ]);
+
+        FolioLine::create([
+            'tenant_id' => $this->tenantA->id,
+            'folio_id' => $folio->id,
+            'business_date' => $today->toDateString(),
+            'line_type' => 'room',
+            'description' => 'Suite Night',
+            'amount_minor' => 25000000,
+            'tax_minor' => 4500000,
+            'created_at' => $today->copy()->addHour(),
+        ]);
+
+        Payment::create([
+            'tenant_id' => $this->tenantA->id,
+            'folio_id' => $folio->id,
+            'business_date' => $today->toDateString(),
+            'payment_method' => 'cash',
+            'amount_minor' => 15000000,
+            'status' => 'confirmed',
+            'received_by' => $this->regularUser->id,
+            'created_at' => $today->copy()->addHours(2),
+        ]);
+
+        PosOrder::create([
+            'tenant_id' => $this->tenantA->id,
+            'property_id' => $this->propertyA1->id,
+            'user_id' => $this->regularUser->id,
+            'order_number' => 'POS-REV-001',
+            'outlet_type' => 'restaurant',
+            'payment_status' => 'paid',
+            'payment_method' => 'cash',
+            'subtotal_minor' => 3389831,
+            'tax_minor' => 610169,
+            'total_minor' => 4000000,
+            'created_at' => $today->copy()->addHours(3),
+        ]);
+
+        Expense::create([
+            'tenant_id' => $this->tenantA->id,
+            'property_id' => $this->propertyA1->id,
+            'created_by' => $this->regularUser->id,
+            'expense_number' => 'EXP-REV-001',
+            'title' => 'Kitchen Supplies',
+            'category' => 'Kitchen',
+            'amount_minor' => 5000000,
+            'payment_method' => 'cash',
+            'expense_date' => $today->toDateString(),
+            'status' => 'approved',
+            'created_at' => $today->copy()->addHours(4),
+        ]);
+
+        $reportTypes = [
+            'sales',
+            'revenue',
+            'expense',
+            'profit_loss',
+            'booking',
+            'occupancy',
+            'customer',
+            'payment',
+            'department',
+            'staff',
+            'cash_flow',
+            'tax',
+        ];
+
+        $startDate = $today->copy()->subDays(7)->toDateString();
+        $endDate = $today->toDateString();
+
+        foreach ($reportTypes as $type) {
+            $response = $this->actingAs($this->ownerA)
+                ->get(route('owner.index', [
+                    'tab' => 'reports',
+                    'report_type' => $type,
+                    'start_date' => $startDate,
+                    'end_date' => $endDate,
+                    'page' => 1,
+                ]));
+
+            $response->assertOk();
+            $response->assertInertia(function ($page) use ($type) {
+                $page->where('tab', 'reports')
+                    ->where('reportType', $type)
+                    ->has('reportData');
+            });
+        }
+    }
+
     public function test_owner_report_csv_export(): void
     {
         $response = $this->actingAs($this->ownerA)

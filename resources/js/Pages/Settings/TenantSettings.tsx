@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import React, { useState } from 'react';
 import TenantDataClearModal from '@/Components/TenantDataClearModal';
+import GoogleMapsLocationPicker from '@/Components/GoogleMapsLocationPicker';
 
 interface TenantSettingsProps extends PageProps {
     tenant: {
@@ -54,7 +55,14 @@ interface TenantSettingsProps extends PageProps {
         email?: string;
         address?: string;
         city?: string;
+        region?: string;
+        street_neighbourhood?: string;
         country?: string;
+        latitude?: number | null;
+        longitude?: number | null;
+        place_id?: string | null;
+        google_maps_search_url?: string;
+        google_maps_directions_url?: string;
         website?: string;
         receipt_header?: string;
         receipt_footer?: string;
@@ -90,7 +98,12 @@ export default function TenantSettings({ auth, tenant, property, businessDate }:
         email: tenant.email || 'info@theinns.co.tz',
         address: tenant.address || 'Plot 42, Safari Way, P.O. Box 1042',
         city: tenant.city || 'Seronera, Serengeti',
+        region: tenant.region || 'Mara',
+        street_neighbourhood: tenant.street_neighbourhood || '',
         country: tenant.country || 'Tanzania',
+        latitude: tenant.latitude ?? null,
+        longitude: tenant.longitude ?? null,
+        place_id: tenant.place_id || '',
         website: tenant.website || 'https://theinns.co.tz',
         receipt_header: tenant.receipt_header || 'OFFICIAL FISCAL CASH RECEIPT / INVOICE',
         receipt_footer: tenant.receipt_footer || 'Thank you for staying with us! Goods & services once paid are non-refundable. Karibu tena!',
@@ -161,6 +174,30 @@ export default function TenantSettings({ auth, tenant, property, businessDate }:
                         </div>
                     </div>
                 )}
+
+                {/* Staff Access & Dynamic Roles Navigation */}
+                <div className="p-3.5 sm:p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                        <div className="w-8 h-8 rounded-lg bg-[#1E3A5F]/10 text-[#1E3A5F] flex items-center justify-center font-bold">
+                            <ShieldCheck className="w-4 h-4 text-[#D4AF37]" />
+                        </div>
+                        <div>
+                            <h4 className="text-xs sm:text-sm font-black text-slate-900">
+                                Dynamic Staff Roles & Permission Builder (RBAC)
+                            </h4>
+                            <p className="text-[11px] text-slate-500">
+                                Create custom staff roles, assign or revoke module permissions, and manage access levels in real-time.
+                            </p>
+                        </div>
+                    </div>
+                    <Link
+                        href={route('tenant.roles.index')}
+                        className="px-4 py-2 rounded-xl bg-[#1E3A5F] hover:bg-[#152a45] text-white font-bold text-xs flex items-center gap-1.5 transition shadow-xs cursor-pointer shrink-0"
+                    >
+                        <Shield className="w-3.5 h-3.5 text-[#D4AF37]" />
+                        Manage Roles & Permissions
+                    </Link>
+                </div>
 
                 {/* Multi-Recipient Quick Navigation Banner (Slim & Clean) */}
                 <div className="p-3.5 sm:p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
@@ -314,6 +351,35 @@ export default function TenantSettings({ auth, tenant, property, businessDate }:
                                             onChange={(e) => setData('website', e.target.value)}
                                             placeholder="https://yourhotel.co.tz"
                                             className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-[#D4AF37]/30 focus:border-[#D4AF37] transition"
+                                        />
+                                    </div>
+
+                                    {/* Google Maps Location Picker */}
+                                    <div className="sm:col-span-2 pt-4 border-t border-slate-100">
+                                        <GoogleMapsLocationPicker
+                                            latitude={data.latitude ?? null}
+                                            longitude={data.longitude ?? null}
+                                            address={data.address}
+                                            city={data.city}
+                                            region={data.region}
+                                            street_neighbourhood={data.street_neighbourhood}
+                                            country={data.country}
+                                            placeId={data.place_id}
+                                            searchUrl={tenant.google_maps_search_url}
+                                            directionsUrl={tenant.google_maps_directions_url}
+                                            onChange={(location) => {
+                                                setData((prev) => ({
+                                                    ...prev,
+                                                    latitude: location.latitude,
+                                                    longitude: location.longitude,
+                                                    address: location.address || prev.address,
+                                                    city: location.city || prev.city,
+                                                    region: location.region || prev.region,
+                                                    street_neighbourhood: location.street_neighbourhood || prev.street_neighbourhood,
+                                                    country: location.country || prev.country,
+                                                    place_id: location.placeId || prev.place_id,
+                                                }));
+                                            }}
                                         />
                                     </div>
                                 </div>

@@ -524,16 +524,16 @@ class TenantInspectionService
 
             // Recent payments
             $recentPayments = Payment::where('tenant_id', $tenantId)
-                ->with('property:id,name')
+                ->with('folio.property:id,name')
                 ->latest()
                 ->take(15)
                 ->get()
                 ->map(fn ($p) => [
                     'id' => $p->id,
                     'payment_number' => $p->payment_number ?? "PAY-{$p->id}",
-                    'method' => $p->method,
+                    'method' => $p->method ?? $p->payment_method,
                     'amount' => round(($p->amount_minor ?? 0) / 100, 2),
-                    'branch_name' => $p->property?->name ?? 'Main',
+                    'branch_name' => $p->folio?->property?->name ?? 'Main',
                     'created_at' => $p->created_at?->format('Y-m-d H:i:s'),
                 ]);
 

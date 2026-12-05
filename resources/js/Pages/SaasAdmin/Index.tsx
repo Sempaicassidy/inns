@@ -575,6 +575,7 @@ export default function SaasAdminDashboard({
         demo_cta_phone: cms_content?.demo_cta_phone || '+255 744 396 220',
         hero_image: null as File | null,
         remove_hero_image: false,
+        marketplace_hero_video_url: (cms_content?.marketplace_hero_video_url as string) || '',
     });
 
     const handleHeroImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1048,6 +1049,7 @@ export default function SaasAdminDashboard({
         formData.append('hero_cta_text', liveCmsForm.data.hero_cta_text);
         formData.append('demo_cta_text', liveCmsForm.data.demo_cta_text);
         formData.append('demo_cta_phone', liveCmsForm.data.demo_cta_phone);
+        formData.append('marketplace_hero_video_url', liveCmsForm.data.marketplace_hero_video_url || '');
 
         // Slides metadata without non-serializable properties
         const sanitizedSlides = heroSlidesList.map((s, idx) => ({
@@ -1447,7 +1449,16 @@ export default function SaasAdminDashboard({
                             <div className="lg:col-span-7 space-y-5">
                                 {/* Quick Actions */}
                                 <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-2xs space-y-3">
-                                    <h3 className="font-extrabold text-sm text-slate-900">Executive Quick Actions</h3>
+                                    <h3 className="font-extrabold text-sm text-slate-900 flex items-center justify-between">
+                                        <span>Executive Quick Actions</span>
+                                        <Link
+                                            href={route('saas-admin.marketplace.index')}
+                                            className="inline-flex items-center gap-1.5 text-xs text-amber-700 hover:text-amber-800 font-bold bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200"
+                                        >
+                                            <Globe className="w-3.5 h-3.5 text-amber-600" />
+                                            <span>Marketplace Control Center &rarr;</span>
+                                        </Link>
+                                    </h3>
                                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                                         <button
                                             type="button"
@@ -3052,6 +3063,23 @@ export default function SaasAdminDashboard({
                                                     />
                                                 </div>
                                             </div>
+                                        </div>
+
+                                        {/* Marketplace Hero Video (THE INNS public landing) */}
+                                        <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-3 text-xs">
+                                            <h4 className="font-extrabold text-slate-900 border-b border-slate-100 pb-2">
+                                                Marketplace Hero Video (THE INNS Landing)
+                                            </h4>
+                                            <p className="text-[11px] text-slate-500">
+                                                Optional MP4/WebM URL used as the public marketplace hero background on desktop. Leave empty to use the image slideshow. Mobile always falls back to imagery.
+                                            </p>
+                                            <input
+                                                type="text"
+                                                value={liveCmsForm.data.marketplace_hero_video_url}
+                                                onChange={(e) => liveCmsForm.setData('marketplace_hero_video_url', e.target.value)}
+                                                placeholder="https://.../hero.mp4 or /uploads/cms/hero.mp4"
+                                                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono"
+                                            />
                                         </div>
 
                                         {/* Bottom Action Buttons */}

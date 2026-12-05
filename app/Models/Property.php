@@ -26,8 +26,13 @@ class Property extends Model
         'checkout_time',
         'tax_config',
         'address',
+        'street_neighbourhood',
         'city',
+        'region',
         'country',
+        'latitude',
+        'longitude',
+        'place_id',
         'phone',
         'email',
         'is_active',
@@ -41,7 +46,58 @@ class Property extends Model
             'is_active' => 'boolean',
             'tax_config' => 'array',
             'monthly_target_revenue_minor' => 'integer',
+            'latitude' => 'float',
+            'longitude' => 'float',
         ];
+    }
+
+    /**
+     * Check if property has verified exact GPS coordinates.
+     */
+    public function hasExactCoordinates(): bool
+    {
+        return ! is_null($this->latitude) && ! is_null($this->longitude);
+    }
+
+    /**
+     * Generate dynamic Google Maps search link.
+     * Falls back to verified property address if coordinates are unavailable.
+     */
+    public function getGoogleMapsSearchUrlAttribute(): string
+    {
+        if ($this->hasExactCoordinates()) {
+            return "https://www.google.com/maps/search/?api=1&query={$this->latitude},{$this->longitude}";
+        }
+
+        $query = implode(', ', array_filter([
+            $this->name,
+            $this->street_neighbourhood ?: $this->address,
+            $this->city,
+            $this->region,
+            $this->country,
+        ]));
+
+        return 'https://www.google.com/maps/search/?api=1&query='.urlencode($query ?: 'Tanzania');
+    }
+
+    /**
+     * Generate dynamic Google Maps directions link.
+     */
+    public function getGoogleMapsDirectionsUrlAttribute(): string
+    {
+        if ($this->hasExactCoordinates()) {
+            return "https://www.google.com/maps/dir/?api=1&destination={$this->latitude},{$this->longitude}";
+        }
+
+        $dest = implode(', ', array_filter([
+            $this->name,
+            $this->street_neighbourhood ?: $this->address,
+            $this->city,
+            $this->region,
+            $this->country,
+        ]));
+
+        return 'https://www.google.com/maps/dir/?api=1&destination='.urlencode($dest ?: 'Tanzania');
     }
 
     public function roomTypes(): HasMany
@@ -92,5 +148,15 @@ class Property extends Model
     public function ownerDrawings(): HasMany
     {
         return $this->hasMany(OwnerDrawing::class);
+    }
+
+    public function marketplaceListing(): HasOne
+    {
+        return $this->hasOne(MarketplaceListing::class);
+    }
+
+    public function marketplaceReviews(): HasMany
+    {
+        return $this->hasMany(MarketplaceReview::class);
     }
 }

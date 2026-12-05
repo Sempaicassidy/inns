@@ -301,6 +301,16 @@ export default function Welcome({ auth, canLogin = true, canRegister = true, use
                                 Pricing
                             </a>
 
+                            {/* Global Hotel Marketplace */}
+                            <Link
+                                href="/marketplace"
+                                className="inline-flex items-center gap-1.5 text-emerald-700 hover:text-emerald-800 font-semibold transition py-1 px-3 bg-emerald-50 rounded-full border border-emerald-200/60 shadow-xs"
+                            >
+                                <Globe className="w-3.5 h-3.5 text-emerald-600" />
+                                <span>Book a Hotel</span>
+                                <span className="text-[10px] bg-emerald-600 text-white font-bold px-1.5 py-0.2 rounded-full uppercase tracking-wider">Live</span>
+                            </Link>
+
                             {/* Solutions Dropdown */}
                             <div
                                 className="relative group"
@@ -425,6 +435,17 @@ export default function Welcome({ auth, canLogin = true, canRegister = true, use
                     {mobileMenuOpen && (
                         <div className="md:hidden mt-2 bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-3xl p-5 shadow-2xl space-y-4 animate-in fade-in duration-150">
                             <nav className="flex flex-col space-y-2.5 font-medium text-sm text-slate-700">
+                                <Link
+                                    href="/marketplace"
+                                    onClick={() => setMobileMenuOpen(false)}
+                                    className="flex items-center justify-between text-emerald-700 font-bold py-1.5 px-3 bg-emerald-50 rounded-xl border border-emerald-200"
+                                >
+                                    <span className="flex items-center gap-2">
+                                        <Globe className="w-4 h-4 text-emerald-600" />
+                                        Book a Hotel (Marketplace)
+                                    </span>
+                                    <span className="text-[10px] bg-emerald-600 text-white font-bold px-1.5 py-0.5 rounded-full uppercase">Live</span>
+                                </Link>
                                 <a href="#modules" onClick={() => setMobileMenuOpen(false)} className="hover:text-[#D4AF37] py-1">Product & Modules</a>
                                 <a href="#pricing" onClick={() => setMobileMenuOpen(false)} className="hover:text-[#D4AF37] py-1">Pricing</a>
                                 <a href="#why-inns" onClick={() => setMobileMenuOpen(false)} className="hover:text-[#D4AF37] py-1">Solutions</a>
@@ -526,6 +547,14 @@ export default function Welcome({ auth, canLogin = true, canRegister = true, use
                             <Activity className="w-4 h-4 text-white-600" />
                             <span>{cms_content?.demo_cta_text || 'Explore Live Modules'}</span>
                         </a>
+
+                        <Link
+                            href="/marketplace"
+                            className="w-full sm:w-auto px-7 py-4 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white font-bold text-sm rounded-2xl shadow-xl shadow-emerald-600/20 transition transform hover:-translate-y-0.5 flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                            <Globe className="w-4 h-4 text-emerald-200" />
+                            <span>Book a Hotel (Marketplace)</span>
+                        </Link>
                     </div>
 
                     {/* Slide Navigation Indicators & Controls (Matches exact number of slides) */}

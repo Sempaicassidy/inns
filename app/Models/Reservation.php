@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Reservation extends Model
@@ -39,6 +40,10 @@ class Reservation extends Model
         'receptionist_name',
         'notes',
         'created_by',
+        'payment_status',
+        'cancellation_reason',
+        'cancelled_at',
+        'marketplace_listing_id',
     ];
 
     protected function casts(): array
@@ -51,12 +56,23 @@ class Reservation extends Model
             'total_minor' => 'integer',
             'deposit_minor' => 'integer',
             'guest_signature' => 'boolean',
+            'cancelled_at' => 'datetime',
         ];
     }
 
     public function property(): BelongsTo
     {
         return $this->belongsTo(Property::class);
+    }
+
+    public function marketplaceListing(): BelongsTo
+    {
+        return $this->belongsTo(MarketplaceListing::class, 'marketplace_listing_id');
+    }
+
+    public function commission(): HasOne
+    {
+        return $this->hasOne(MarketplaceCommission::class);
     }
 
     public function guest(): BelongsTo

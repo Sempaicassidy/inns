@@ -114,6 +114,7 @@ interface GroceryIndexProps extends PageProps {
     recentOrders: GroceryOrder[];
     recentMovements: StockMovementItem[];
     activeStays?: { stay_id: string; room_number: string; guest_name: string; folio_id?: string }[];
+    canManageStock?: boolean;
 }
 
 export default function GroceryIndex({
@@ -126,6 +127,7 @@ export default function GroceryIndex({
     recentOrders = [],
     recentMovements = [],
     activeStays = [],
+    canManageStock = false,
 }: GroceryIndexProps) {
     const initialTab = (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('tab') as any) || 'overview';
     const [activeTab, setActiveTab] = useState<'overview' | 'inventory' | 'sales' | 'movements'>(initialTab);
@@ -137,6 +139,8 @@ export default function GroceryIndex({
     const [isAddModalOpen, setIsAddModalOpen] = useState(false);
     const [isRestockModalOpen, setIsRestockModalOpen] = useState(false);
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+    const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+    const [isDeleting, setIsDeleting] = useState(false);
     const [isSaleModalOpen, setIsSaleModalOpen] = useState(false);
     const [selectedItemForAction, setSelectedItemForAction] = useState<GroceryItem | null>(null);
     const [receiptData, setReceiptData] = useState<ReceiptData | null>(null);
@@ -176,13 +180,16 @@ export default function GroceryIndex({
 
     // Edit Item Form
     const editForm = useForm({
+        pos_category_id: '',
         name: '',
         code: '',
         price: '',
         cost_price: '',
+        stock_quantity: 0,
         reorder_level: 10,
         unit: 'pcs',
         is_available: true,
+        stock_notes: '',
     });
 
     const formatTsh = (amountMinor: number) => {
@@ -251,13 +258,16 @@ export default function GroceryIndex({
     const openEditModal = (item: GroceryItem) => {
         setSelectedItemForAction(item);
         editForm.setData({
+            pos_category_id: item.pos_category_id || '',
             name: item.name,
             code: item.code,
             price: String(item.price_minor / 100),
             cost_price: String(item.cost_price_minor / 100),
+            stock_quantity: item.stock_quantity,
             reorder_level: item.reorder_level,
             unit: item.unit,
             is_available: item.is_available,
+            stock_notes: '',
         });
         setIsEditModalOpen(true);
     };
@@ -273,6 +283,24 @@ export default function GroceryIndex({
                 setIsEditModalOpen(false);
                 setSelectedItemForAction(null);
             },
+        });
+    };
+
+    const openDeleteModal = (item: GroceryItem) => {
+        setSelectedItemForAction(item);
+        setIsDeleteModalOpen(true);
+    };
+
+    const handleDeleteConfirm = () => {
+        if (!selectedItemForAction) return;
+        setIsDeleting(true);
+        router.delete(route('grocery.items.destroy', selectedItemForAction.id), {
+            preserveScroll: true,
+            onSuccess: () => {
+                setIsDeleteModalOpen(false);
+                setSelectedItemForAction(null);
+            },
+            onFinish: () => setIsDeleting(false),
         });
     };
 
@@ -616,13 +644,35 @@ export default function GroceryIndex({
                                                     Stock: <span className="font-bold text-rose-600">{i.stock_quantity}</span> / Buffer: {i.reorder_level} {i.unit}
                                                 </div>
                                             </div>
-                                            <button
-                                                type="button"
-                                                onClick={() => openRestockModal(i)}
-                                                className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-lg transition"
-                                            >
-                                                Restock
-                                            </button>
+                                            <div className="flex items-center gap-1.5 shrink-0">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => openRestockModal(i)}
+                                                    className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-lg transition cursor-pointer"
+                                                >
+                                                    Restock
+                                                </button>
+                                                {canManageStock && (
+                                                    <>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => openEditModal(i)}
+                                                            className="p-1.5 text-slate-500 hover:text-indigo-700 bg-slate-100 hover:bg-indigo-50 rounded-lg transition cursor-pointer"
+                                                            title="Edit stock & product details"
+                                                        >
+                                                            <Edit3 className="w-3.5 h-3.5" />
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => openDeleteModal(i)}
+                                                            className="p-1.5 text-rose-500 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg transition cursor-pointer"
+                                                            title="Delete stock item"
+                                                        >
+                                                            <Trash2 className="w-3.5 h-3.5" />
+                                                        </button>
+                                                    </>
+                                                )}
+                                            </div>
                                         </div>
                                     ))}
                             </div>
@@ -800,14 +850,26 @@ export default function GroceryIndex({
                                                         >
                                                             + Restock
                                                         </button>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => openEditModal(item)}
-                                                            className="p-1 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition cursor-pointer"
-                                                            title="Edit pricing and details"
-                                                        >
-                                                            <Edit3 className="w-3.5 h-3.5" />
-                                                        </button>
+                                                        {canManageStock && (
+                                                            <>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => openEditModal(item)}
+                                                                    className="p-1.5 text-slate-500 hover:text-indigo-700 rounded-lg bg-slate-100 hover:bg-indigo-50 transition cursor-pointer"
+                                                                    title="Edit stock, pricing and details"
+                                                                >
+                                                                    <Edit3 className="w-3.5 h-3.5" />
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => openDeleteModal(item)}
+                                                                    className="p-1.5 text-rose-500 hover:text-rose-700 rounded-lg bg-rose-50 hover:bg-rose-100 transition cursor-pointer"
+                                                                    title="Delete stock item"
+                                                                >
+                                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                                </button>
+                                                            </>
+                                                        )}
                                                     </div>
                                                 </td>
                                             </tr>
@@ -933,12 +995,26 @@ export default function GroceryIndex({
                                                 <td className="py-3 px-3.5 text-slate-500">{m.created_at}</td>
                                                 <td className="py-3 px-3 font-bold text-slate-900">{m.item_name}</td>
                                                 <td className="py-3 px-3">
-                                                    <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-blue-100 text-blue-800">
-                                                        {m.movement_type.replace('_', ' ')}
+                                                    <span
+                                                        className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                                            m.movement_type === 'receive_stock'
+                                                                ? 'bg-emerald-100 text-emerald-800'
+                                                                : m.movement_type === 'stock_deleted'
+                                                                ? 'bg-rose-100 text-rose-800'
+                                                                : m.movement_type === 'stock_adjustment'
+                                                                ? 'bg-amber-100 text-amber-800'
+                                                                : 'bg-blue-100 text-blue-800'
+                                                        }`}
+                                                    >
+                                                        {m.movement_type.replace(/_/g, ' ')}
                                                     </span>
                                                 </td>
-                                                <td className="py-3 px-3 font-black text-emerald-600">
-                                                    +{m.quantity}
+                                                <td
+                                                    className={`py-3 px-3 font-black ${
+                                                        m.quantity >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                                                    }`}
+                                                >
+                                                    {m.quantity > 0 ? `+${m.quantity}` : m.quantity}
                                                 </td>
                                                 <td className="py-3 px-3 font-mono text-slate-500">{m.reference_no}</td>
                                                 <td className="py-3 px-3 text-slate-600">{m.notes}</td>
@@ -1193,16 +1269,19 @@ export default function GroceryIndex({
                 </div>
             )}
 
-            {/* MODAL 3: EDIT PRICING & ITEM */}
+            {/* MODAL 3: EDIT STOCK, PRICING & ITEM */}
             {isEditModalOpen && selectedItemForAction && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-2xs p-4 overflow-y-auto">
-                    <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl animate-in zoom-in-95 duration-150">
+                    <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl animate-in zoom-in-95 duration-150">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <h3 className="font-extrabold text-lg text-slate-900">Edit Product Pricing</h3>
+                            <div>
+                                <h3 className="font-extrabold text-lg text-slate-900">Edit Stock & Product Details</h3>
+                                <p className="text-xs text-slate-500 font-medium">{selectedItemForAction.code}</p>
+                            </div>
                             <button
                                 type="button"
                                 onClick={() => setIsEditModalOpen(false)}
-                                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+                                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer"
                             >
                                 <X className="w-5 h-5" />
                             </button>
@@ -1218,6 +1297,32 @@ export default function GroceryIndex({
                                     onChange={(e) => editForm.setData('name', e.target.value)}
                                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-slate-800 focus:bg-white"
                                 />
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1">SKU / Barcode</label>
+                                    <input
+                                        type="text"
+                                        value={editForm.data.code}
+                                        onChange={(e) => editForm.setData('code', e.target.value)}
+                                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-slate-800 focus:bg-white font-mono"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1">Category</label>
+                                    <select
+                                        value={editForm.data.pos_category_id}
+                                        onChange={(e) => editForm.setData('pos_category_id', e.target.value)}
+                                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:bg-white"
+                                    >
+                                        {allCategories.map((c) => (
+                                            <option key={c.id} value={c.id}>
+                                                {c.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
                             </div>
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1244,14 +1349,25 @@ export default function GroceryIndex({
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1">Stock Quantity</label>
+                                    <input
+                                        type="number"
+                                        required
+                                        min="0"
+                                        value={editForm.data.stock_quantity}
+                                        onChange={(e) => editForm.setData('stock_quantity', Math.max(0, Number(e.target.value)))}
+                                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-slate-900 font-black focus:bg-white"
+                                    />
+                                </div>
                                 <div>
                                     <label className="block text-xs font-bold text-slate-700 mb-1">Reorder Threshold</label>
                                     <input
                                         type="number"
-                                        min="1"
+                                        min="0"
                                         value={editForm.data.reorder_level}
-                                        onChange={(e) => editForm.setData('reorder_level', Number(e.target.value))}
+                                        onChange={(e) => editForm.setData('reorder_level', Math.max(0, Number(e.target.value)))}
                                         className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-slate-800 focus:bg-white"
                                     />
                                 </div>
@@ -1266,23 +1382,107 @@ export default function GroceryIndex({
                                 </div>
                             </div>
 
+                            {editForm.data.stock_quantity !== selectedItemForAction.stock_quantity && (
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                                        Stock Adjustment Reason (Optional)
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={editForm.data.stock_notes}
+                                        onChange={(e) => editForm.setData('stock_notes', e.target.value)}
+                                        placeholder={`Stock count correction (${selectedItemForAction.stock_quantity} -> ${editForm.data.stock_quantity})`}
+                                        className="w-full bg-amber-50/60 border border-amber-200 rounded-xl px-3.5 py-2 text-slate-800 focus:bg-white"
+                                    />
+                                </div>
+                            )}
+
+                            <div className="flex items-center gap-2 pt-1">
+                                <input
+                                    type="checkbox"
+                                    id="grocery_index_edit_available"
+                                    checked={editForm.data.is_available}
+                                    onChange={(e) => editForm.setData('is_available', e.target.checked)}
+                                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                                />
+                                <label htmlFor="grocery_index_edit_available" className="text-xs font-bold text-slate-700">
+                                    Item is Active & Sellable on POS Terminal
+                                </label>
+                            </div>
+
                             <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                                 <button
                                     type="button"
                                     onClick={() => setIsEditModalOpen(false)}
-                                    className="px-4 py-2 border border-slate-200 rounded-xl font-bold text-slate-600 hover:bg-slate-50"
+                                    className="px-4 py-2 border border-slate-200 rounded-xl font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
                                 >
                                     Cancel
                                 </button>
                                 <button
                                     type="submit"
                                     disabled={editForm.processing}
-                                    className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-xs"
+                                    className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-xs cursor-pointer"
                                 >
-                                    {editForm.processing ? 'Saving...' : 'Update Product'}
+                                    {editForm.processing ? 'Saving...' : 'Update Stock & Product'}
                                 </button>
                             </div>
                         </form>
+                    </div>
+                </div>
+            )}
+
+            {/* MODAL 4: DELETE STOCK CONFIRMATION */}
+            {isDeleteModalOpen && selectedItemForAction && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-2xs p-4 overflow-y-auto">
+                    <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl animate-in zoom-in-95 duration-150">
+                        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                            <div className="flex items-center gap-2.5 text-rose-600">
+                                <div className="w-9 h-9 rounded-xl bg-rose-50 flex items-center justify-center">
+                                    <Trash2 className="w-5 h-5" />
+                                </div>
+                                <h3 className="font-extrabold text-lg text-slate-900">Delete Stock Item</h3>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setIsDeleteModalOpen(false)}
+                                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer"
+                            >
+                                <X className="w-5 h-5" />
+                            </button>
+                        </div>
+
+                        <div className="mt-4 space-y-3 text-xs sm:text-sm text-slate-600">
+                            <p>
+                                Are you sure you want to delete <strong className="text-slate-900">{selectedItemForAction.name}</strong> ({selectedItemForAction.code}) from Super / Mini Market stock?
+                            </p>
+                            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between">
+                                <span className="font-semibold text-rose-800">Current Stock Balance:</span>
+                                <span className="font-black text-rose-900">
+                                    {selectedItemForAction.stock_quantity} {selectedItemForAction.unit}
+                                </span>
+                            </div>
+                            <p className="text-xs text-slate-500">
+                                Past sales receipts and audit movement logs will remain preserved.
+                            </p>
+                        </div>
+
+                        <div className="flex justify-end gap-2 pt-4 mt-4 border-t border-slate-100">
+                            <button
+                                type="button"
+                                onClick={() => setIsDeleteModalOpen(false)}
+                                className="px-4 py-2 border border-slate-200 rounded-xl font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                disabled={isDeleting}
+                                onClick={handleDeleteConfirm}
+                                className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl shadow-xs cursor-pointer disabled:opacity-60"
+                            >
+                                {isDeleting ? 'Deleting...' : 'Delete Stock'}
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}

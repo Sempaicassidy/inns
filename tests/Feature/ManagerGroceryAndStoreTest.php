@@ -356,4 +356,154 @@ class ManagerGroceryAndStoreTest extends TestCase
         $this->inventoryItem->refresh();
         $this->assertEquals(48, $this->inventoryItem->current_quantity);
     }
+
+    public function test_manager_can_edit_grocery_stock_and_records_adjustment_movement(): void
+    {
+        $response = $this->actingAs($this->manager)->put("/grocery/items/{$this->groceryItem->id}", [
+            'pos_category_id' => $this->groceryCategory->id,
+            'name' => 'Cashew Nuts 250g',
+            'code' => 'GRO-CSH-NEW',
+            'price' => 9500,
+            'cost_price' => 6000,
+            'stock_quantity' => 35,
+            'reorder_level' => 8,
+            'unit' => 'tin',
+            'is_available' => true,
+            'stock_notes' => 'Physical stock count recount',
+        ]);
+
+        $response->assertSessionHasNoErrors();
+        $this->groceryItem->refresh();
+        $this->assertEquals('Cashew Nuts 250g', $this->groceryItem->name);
+        $this->assertEquals('GRO-CSH-NEW', $this->groceryItem->code);
+        $this->assertEquals(950000, $this->groceryItem->price_minor);
+        $this->assertEquals(35, $this->groceryItem->stock_quantity);
+        $this->assertEquals('tin', $this->groceryItem->unit);
+
+        $this->assertDatabaseHas('stock_movements', [
+            'pos_item_id' => $this->groceryItem->id,
+            'movement_type' => 'stock_adjustment',
+            'quantity' => 15,
+            'notes' => 'Physical stock count recount',
+        ]);
+    }
+
+    public function test_manager_can_delete_grocery_stock_item(): void
+    {
+        $response = $this->actingAs($this->manager)->delete("/grocery/items/{$this->groceryItem->id}");
+
+        $response->assertSessionHasNoErrors();
+        $this->assertSoftDeleted('pos_items', [
+            'id' => $this->groceryItem->id,
+        ]);
+        $this->assertDatabaseHas('stock_movements', [
+            'pos_item_id' => $this->groceryItem->id,
+            'movement_type' => 'stock_deleted',
+            'quantity' => -20,
+        ]);
+    }
+
+    public function test_grocery_cashier_cannot_edit_or_delete_grocery_stock(): void
+    {
+        $cashier = User::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'property_id' => $this->property->id,
+            'role' => 'grocery_cashier',
+            'roles' => ['grocery_cashier'],
+        ]);
+
+        $this->actingAs($cashier)
+            ->get('/grocery/dashboard')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('canManageStock', false));
+
+        $this->actingAs($cashier)
+            ->get('/grocery/pos')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('canManageStock', false));
+
+        $this->actingAs($cashier)
+            ->put("/grocery/items/{$this->groceryItem->id}", [
+                'name' => 'Hacked Name',
+                'price' => 100,
+                'stock_quantity' => 999,
+            ])
+            ->assertSessionHas('error');
+
+        $this->actingAs($cashier)
+            ->delete("/grocery/items/{$this->groceryItem->id}")
+            ->assertSessionHas('error');
+
+        $this->groceryItem->refresh();
+        $this->assertEquals('Cashew Nuts 200g', $this->groceryItem->name);
+        $this->assertEquals(20, $this->groceryItem->stock_quantity);
+        $this->assertNull($this->groceryItem->deleted_at);
+    }
+
+    public function test_manager_receives_can_manage_stock_flag_on_all_grocery_and_inventory_pages(): void
+    {
+        $this->actingAs($this->manager)
+            ->get('/grocery')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('canManageStock', true));
+
+        $this->actingAs($this->manager)
+            ->get('/grocery/dashboard')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('canManageStock', true));
+
+        $this->actingAs($this->manager)
+            ->get('/grocery/pos')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('canManageStock', true));
+
+        $this->actingAs($this->manager)
+            ->get('/inventory')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('canManageStock', true));
+    }
+
+    public function test_manager_cannot_edit_or_delete_restaurant_item_via_grocery_routes(): void
+    {
+        $this->actingAs($this->manager)
+            ->put("/grocery/items/{$this->restaurantItem->id}", [
+                'name' => 'Invalid Cross-Dept Edit',
+                'price' => 5000,
+            ])
+            ->assertNotFound();
+
+        $this->actingAs($this->manager)
+            ->delete("/grocery/items/{$this->restaurantItem->id}")
+            ->assertNotFound();
+    }
+
+    public function test_manager_can_edit_and_delete_central_store_inventory_item(): void
+    {
+        $this->actingAs($this->manager)->put("/inventory/items/{$this->inventoryItem->id}", [
+            'sku' => 'LIN-101-V2',
+            'name' => 'Luxury Bath Towels XL',
+            'department' => 'linens',
+            'unit' => 'sets',
+            'current_quantity' => 65,
+            'reorder_level' => 20,
+            'unit_cost' => 28000,
+            'notes' => 'Updated count and price',
+        ])->assertSessionHasNoErrors();
+
+        $this->inventoryItem->refresh();
+        $this->assertEquals('LIN-101-V2', $this->inventoryItem->sku);
+        $this->assertEquals(65, $this->inventoryItem->current_quantity);
+        $this->assertDatabaseHas('stock_movements', [
+            'inventory_item_id' => $this->inventoryItem->id,
+            'movement_type' => 'audit_adjustment',
+            'quantity' => 15,
+        ]);
+
+        $this->actingAs($this->manager)->delete("/inventory/items/{$this->inventoryItem->id}")
+            ->assertSessionHasNoErrors();
+
+        $this->assertSoftDeleted('inventory_items', [
+            'id' => $this->inventoryItem->id,
+        ]);
+    }
 }

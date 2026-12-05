@@ -403,4 +403,14 @@ class Tenant extends Model
     {
         return $this->hasMany(SaasReceipt::class);
     }
+
+    public function merchantPaymentConfig(): HasOne
+    {
+        return $this->hasOne(TenantMerchantPaymentConfig::class);
+    }
+
+    public function mpesaTransactions(): HasMany
+    {
+        return $this->hasMany(MpesaTransactionLog::class);
+    }
 }

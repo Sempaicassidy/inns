@@ -16,7 +16,7 @@ use Inertia\Response;
 class AuthenticatedSessionController extends Controller
 {
     /**
-     * Display the login view.
+     * Display the unified login view.
      */
     public function create(): Response
     {
@@ -30,7 +30,8 @@ class AuthenticatedSessionController extends Controller
     }
 
     /**
-     * Handle an incoming authentication request.
+     * Handle an incoming multi-login authentication request.
+     * Intelligently routes Super Admins, Hotel Staff & Public Guests to their proper destinations.
      */
     public function store(LoginRequest $request): RedirectResponse
     {
@@ -39,8 +40,14 @@ class AuthenticatedSessionController extends Controller
         $request->session()->regenerate();
 
         // Clear any stale impersonation flags upon fresh login
-        $request->session()->forget(['impersonating_original_superadmin_id', 'impersonated_tenant_name']);
+        $request->session()->forget(['impersonating_original_superadmin_id', 'impersonated_tenant_name', 'active_role']);
 
+        // 1. If authenticated as a Marketplace Customer (Public Guest)
+        if (session()->has('marketplace_customer') && ! Auth::check()) {
+            return redirect()->route('marketplace.customer.bookings')->with('success', 'Welcome back!');
+        }
+
+        // 2. Authenticated as Staff / Super Admin
         if ($request->filled('branch_id')) {
             session(['current_property_id' => $request->branch_id]);
             $request->user()->update(['property_id' => $request->branch_id]);

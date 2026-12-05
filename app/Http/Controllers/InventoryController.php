@@ -7,6 +7,7 @@ use App\Models\Property;
 use App\Models\StockMovement;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -22,11 +23,18 @@ class InventoryController extends Controller
         'storekeeper', 'procurement_manager',
     ];
 
+    private function canMutateStock(?\App\Models\User $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        return $user->isSuperAdmin() || in_array($user->active_role, self::STOCK_MUTATION_ROLES, true);
+    }
+
     private function denyUnlessCanMutateStock(Request $request): ?RedirectResponse
     {
-        $user = $request->user();
-
-        if ($user->isSuperAdmin() || in_array($user->active_role, self::STOCK_MUTATION_ROLES, true)) {
+        if ($this->canMutateStock($request->user())) {
             return null;
         }
 
@@ -95,7 +103,7 @@ class InventoryController extends Controller
         }
 
         // Recent Audit Movements (Inbound & Outbound Requisitions)
-        $movements = StockMovement::with(['inventoryItem', 'user'])
+        $movements = StockMovement::with(['inventoryItem' => fn ($q) => $q->withTrashed(), 'user'])
             ->where('tenant_id', $tenantId)
             ->whereNotNull('inventory_item_id')
             ->latest()
@@ -128,6 +136,7 @@ class InventoryController extends Controller
             'byDepartment' => $byDepartment,
             'movements' => $movements,
             'departments' => $departments,
+            'canManageStock' => $this->canMutateStock($user),
         ]);
     }
 
@@ -201,6 +210,107 @@ class InventoryController extends Controller
         }
 
         return back()->with('success', "Store SKU {$item->sku} ({$item->name}) registered successfully!");
+    }
+
+    public function updateItem(Request $request, InventoryItem $item): RedirectResponse
+    {
+        if ($denied = $this->denyUnlessCanMutateStock($request)) {
+            return $denied;
+        }
+
+        $user = $request->user();
+        if ($user->tenant_id && (string) $item->tenant_id !== (string) $user->tenant_id) {
+            abort(404);
+        }
+
+        $validated = $request->validate([
+            'sku' => 'required|string|max:64',
+            'name' => 'required|string|max:150',
+            'department' => 'required|string|max:50',
+            'unit' => 'required|string|max:30',
+            'current_quantity' => 'nullable|integer|min:0',
+            'reorder_level' => 'nullable|integer|min:0',
+            'unit_cost' => 'required|numeric|min:0',
+            'notes' => 'nullable|string|max:255',
+        ]);
+
+        DB::transaction(function () use ($validated, $item, $user) {
+            $lockedItem = InventoryItem::where('id', $item->id)->lockForUpdate()->firstOrFail();
+            $oldQty = (int) $lockedItem->current_quantity;
+            $newQty = array_key_exists('current_quantity', $validated) && $validated['current_quantity'] !== null
+                ? (int) $validated['current_quantity']
+                : $oldQty;
+            $newCostMinor = (int) round($validated['unit_cost'] * 100);
+
+            $lockedItem->update([
+                'sku' => strtoupper($validated['sku']),
+                'name' => $validated['name'],
+                'department' => $validated['department'],
+                'unit' => $validated['unit'],
+                'current_quantity' => $newQty,
+                'reorder_level' => isset($validated['reorder_level']) && $validated['reorder_level'] !== null
+                    ? (int) $validated['reorder_level']
+                    : $lockedItem->reorder_level,
+                'unit_cost_minor' => $newCostMinor,
+                'notes' => $validated['notes'] ?? $lockedItem->notes,
+            ]);
+
+            $delta = $newQty - $oldQty;
+            if ($delta !== 0) {
+                StockMovement::create([
+                    'tenant_id' => $lockedItem->tenant_id,
+                    'property_id' => $lockedItem->property_id,
+                    'inventory_item_id' => $lockedItem->id,
+                    'movement_type' => 'audit_adjustment',
+                    'quantity' => $delta,
+                    'unit_cost_minor' => $newCostMinor,
+                    'department' => 'central_store',
+                    'reference_no' => 'EDIT-'.date('Ymd-His'),
+                    'notes' => "Manager edited store stock ({$oldQty} -> {$newQty} {$lockedItem->unit})",
+                    'performed_by' => $user->id,
+                ]);
+            }
+        });
+
+        return back()->with('success', "Store SKU {$item->sku} ({$item->name}) updated successfully!");
+    }
+
+    public function destroyItem(Request $request, InventoryItem $item): RedirectResponse
+    {
+        if ($denied = $this->denyUnlessCanMutateStock($request)) {
+            return $denied;
+        }
+
+        $user = $request->user();
+        if ($user->tenant_id && (string) $item->tenant_id !== (string) $user->tenant_id) {
+            abort(404);
+        }
+
+        $itemName = $item->name;
+
+        DB::transaction(function () use ($item, $user) {
+            $lockedItem = InventoryItem::where('id', $item->id)->lockForUpdate()->firstOrFail();
+            $currentQty = (int) $lockedItem->current_quantity;
+
+            if ($currentQty > 0) {
+                StockMovement::create([
+                    'tenant_id' => $lockedItem->tenant_id,
+                    'property_id' => $lockedItem->property_id,
+                    'inventory_item_id' => $lockedItem->id,
+                    'movement_type' => 'stock_deleted',
+                    'quantity' => -$currentQty,
+                    'unit_cost_minor' => (int) $lockedItem->unit_cost_minor,
+                    'department' => 'central_store',
+                    'reference_no' => 'DEL-'.date('Ymd-His'),
+                    'notes' => "Store item '{$lockedItem->name}' deleted by manager",
+                    'performed_by' => $user->id,
+                ]);
+            }
+
+            $lockedItem->delete();
+        });
+
+        return back()->with('success', "Store item '{$itemName}' deleted successfully!");
     }
 
     public function receiveStock(Request $request): RedirectResponse

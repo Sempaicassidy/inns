@@ -181,6 +181,15 @@ export const roleNavigation: Record<string, RoleNavigationDef> = {
                 ...saasTab('overview'),
             },
             {
+                section: 'marketplace_ecosystem',
+                title: 'GLOBAL MARKETPLACE & COMMISSIONS',
+                icon: 'Globe',
+                items: [
+                    { name: 'Marketplace Control Center', route: 'saas-admin.marketplace.index', icon: 'Globe', active: ['saas-admin.marketplace.*'] },
+                    { name: 'Browse Public Marketplace', route: 'marketplace.index', icon: 'Globe', active: false },
+                ],
+            },
+            {
                 section: 'tenant_inspection',
                 title: 'AUDIT & INSPECTION CENTER',
                 icon: 'ShieldCheck',
@@ -320,6 +329,7 @@ export const roleNavigation: Record<string, RoleNavigationDef> = {
         dashboard: 'owner.index',
         navigation: [
             { name: 'Executive Dashboard', route: 'owner.index', params: { tab: 'overview' }, icon: 'Crown', active: ['owner.*'], tab: 'overview' },
+            { name: 'Marketplace Hub', route: 'owner.marketplace.index', icon: 'Globe', active: ['owner.marketplace.*'] },
             { name: 'Multi-Branch Matrix', route: 'owner.index', params: { tab: 'branches' }, icon: 'Building2', active: ['owner.*'], tab: 'branches', feature: 'multi_branch' },
             { name: 'Approvals & Requisitions', route: 'owner.index', params: { tab: 'approvals' }, icon: 'CheckSquare', active: ['owner.*'], tab: 'approvals' },
             { name: 'Executive Directives', route: 'owner.index', params: { tab: 'directives' }, icon: 'Send', active: ['owner.*'], tab: 'directives' },
@@ -671,7 +681,6 @@ export function getRoleNavigation(role?: string | null, permissions?: string[]):
         return roleNavigation[key] ?? roleNavigation.staff;
     }
 
-    // Dynamic RBAC fallback for custom roles based on assigned permission slugs
     if (Array.isArray(permissions) && permissions.length > 0) {
         const hasPrefix = (prefix: string) => permissions.some((p) => p.startsWith(`${prefix}.`));
         const hasFrontOffice = hasPrefix('frontoffice') || hasPrefix('reservations') || hasPrefix('dashboard');

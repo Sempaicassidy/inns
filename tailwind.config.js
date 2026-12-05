@@ -13,10 +13,23 @@ export default {
     theme: {
         extend: {
             fontFamily: {
-                sans: ['"Plus Jakarta Sans"', ...defaultTheme.fontFamily.sans],
+                sans: ['Manrope', '"Plus Jakarta Sans"', ...defaultTheme.fontFamily.sans],
+                serif: ['"Playfair Display"', 'Georgia', 'serif'],
+                editorial: ['"Cormorant Garamond"', 'Georgia', 'serif'],
+                script: ['"Dancing Script"', 'cursive'],
                 mono: ['"JetBrains Mono"', ...defaultTheme.fontFamily.mono],
             },
             colors: {
+                brand: {
+                    forest: '#123D32',
+                    dark: '#0E2820',
+                    gold: '#D99A32',
+                    amber: '#E5A93C',
+                    terracotta: '#C26124',
+                    ivory: '#F8F6F0',
+                    sand: '#EDE6DA',
+                    charcoal: '#202923',
+                },
                 safari: {
                     50: '#FFFBEB',
                     100: '#FEF3C7',

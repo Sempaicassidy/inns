@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 40" fill="none">
+  <!-- Roof Peak & Thatched Pavilion Roof -->
+  <path d="M24 4L4 18H44L24 4Z" fill="#D99A32" />
+  <!-- Overhang Eave Line -->
+  <rect x="2" y="18" width="44" height="3" rx="1.5" fill="#E5A842" />
+  <!-- Upper Beam -->
+  <rect x="7" y="23" width="34" height="2.5" rx="1" fill="#D99A32" />
+  <!-- 3 Veranda Pillars / Columns -->
+  <rect x="9" y="25.5" width="3" height="8" rx="0.5" fill="#D99A32" />
+  <rect x="22.5" y="25.5" width="3" height="8" rx="0.5" fill="#D99A32" />
+  <rect x="36" y="25.5" width="3" height="8" rx="0.5" fill="#D99A32" />
+  <!-- Deck / Foundation Baseline -->
+  <rect x="4" y="33.5" width="40" height="3.5" rx="1" fill="#E5A842" />
+</svg>

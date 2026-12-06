@@ -958,14 +958,22 @@ export default function SaasAdminDashboard({
     const submitSmsConfig = (e: React.FormEvent) => {
         e.preventDefault();
         smsConfigForm.post(route('saas-admin.sms.provider.update'), {
-            onSuccess: () => setShowSmsConfigModal(false),
+            onSuccess: (page) => {
+                if (! (page.props as any)?.flash?.error) {
+                    setShowSmsConfigModal(false);
+                }
+            },
         });
     };
 
     const submitTestSms = (e: React.FormEvent) => {
         e.preventDefault();
         testSmsForm.post(route('saas-admin.sms.test'), {
-            onSuccess: () => setShowTestSmsModal(false),
+            onSuccess: (page) => {
+                if (! (page.props as any)?.flash?.error) {
+                    setShowTestSmsModal(false);
+                }
+            },
         });
     };
 

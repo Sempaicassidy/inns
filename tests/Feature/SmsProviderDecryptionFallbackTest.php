@@ -151,4 +151,61 @@ class SmsProviderDecryptionFallbackTest extends TestCase
 
         $this->assertSame('darsms_plaintext_legacy_key', $creds['api_key']);
     }
+
+    public function test_updating_sms_provider_creates_record_when_none_exists(): void
+    {
+        $this->assertSame(0, SmsProviderAccount::count());
+
+        Http::fake([
+            'https://dev.darsms.co.tz/api/v1/integrations/balance' => Http::response([
+                'success' => true,
+                'data' => ['sms_balance' => 136],
+            ], 200),
+        ]);
+
+        $superAdmin = $this->createSuperAdmin();
+
+        $response = $this->actingAs($superAdmin)->post('/saas-admin/sms/provider', [
+            'sender_id' => 'DARSMS',
+            'base_url' => 'https://dev.darsms.co.tz/api/v1',
+            'username' => 'DarSMS Portal',
+            'password' => 'darsms_newly_created_key',
+            'is_active' => true,
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHas('success');
+
+        $account = SmsProviderAccount::first();
+        $this->assertNotNull($account);
+        $this->assertSame('DarSMS', $account->provider_name);
+        $this->assertSame('darsms_newly_created_key', $account->api_token);
+        $this->assertSame(136, $account->balance_credits_cached);
+    }
+
+    public function test_updating_sms_provider_flashes_error_when_darsms_rejects_api_key(): void
+    {
+        $this->seedAccountEncryptedWithForeignKey();
+
+        Http::fake([
+            'https://dev.darsms.co.tz/api/v1/integrations/balance' => Http::response([
+                'success' => false,
+                'message' => 'Invalid API key',
+                'code' => 'APP_ERROR',
+            ], 401),
+        ]);
+
+        $superAdmin = $this->createSuperAdmin();
+
+        $response = $this->actingAs($superAdmin)->post('/saas-admin/sms/provider', [
+            'sender_id' => 'DARSMS',
+            'base_url' => 'https://dev.darsms.co.tz/api/v1',
+            'username' => 'DarSMS Portal',
+            'password' => 'darsms_bad_key',
+            'is_active' => true,
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHas('error');
+    }
 }

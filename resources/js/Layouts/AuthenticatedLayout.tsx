@@ -9,6 +9,7 @@ import OfflineBanner from '@/Components/OfflineBanner';
 import SyncIndicator from '@/Components/SyncIndicator';
 import ToastHost from '@/Components/ToastHost';
 import RoleSwitcher from '@/Components/RoleSwitcher';
+import { toastError, toastSuccess } from '@/Services/toast';
 import { ActiveRoleProvider } from '@/contexts/ActiveRoleContext';
 import { getRoleNavigation, NAV_ICONS, NavItemDef } from '@/config/role-navigation';
 import { logout } from '@/Utils/auth';
@@ -46,6 +47,16 @@ export default function AuthenticatedLayout({
     const [highlightBanner, setHighlightBanner] = useState<string | null>(null);
 
     const pageUrl = usePage().url;
+
+    // Surface Inertia session flash messages via ToastHost
+    useEffect(() => {
+        if (flash?.success) {
+            toastSuccess(flash.success);
+        }
+        if (flash?.error) {
+            toastError(flash.error);
+        }
+    }, [flash]);
 
     // Universal Auto-Highlight from Notification Navigation
     useEffect(() => {

@@ -76,8 +76,8 @@ class SaasAdminController extends Controller
         $smsRevMonth = (float) (SmsWalletIssue::where('created_at', '>=', Carbon::now()->startOfMonth())->sum('amount_paid_minor') / 100);
         $totalMonthlyRevenue = $subRevSum + $smsRevMonth;
 
-        // NextSMS Master Provider Balance
-        $masterProvider = SmsProviderAccount::first();
+        // Active Master SMS Provider Balance
+        $masterProvider = SmsProviderAccount::getActiveAccount() ?? SmsProviderAccount::first();
         $smsBalance = $masterProvider ? $masterProvider->balance_credits_cached : 148500;
 
         $notificationService = app(ManagerNotificationService::class);
@@ -1261,74 +1261,93 @@ class SaasAdminController extends Controller
             'sender_id' => 'required|string|max:11',
             'base_url' => 'required|url|max:150',
             'username' => 'required|string|max:100',
-            'password' => 'nullable|string|max:100',
+            'password' => 'nullable|string|max:255',
             'api_token' => 'nullable|string|max:255',
             'is_active' => 'required|boolean',
         ]);
 
-        $provider = SmsProviderAccount::first();
-        if ($provider) {
-            $updateData = [
-                'sender_id' => $validated['sender_id'],
-                'base_url' => $validated['base_url'],
-                'username' => $validated['username'],
-                'is_active' => $validated['is_active'],
-            ];
-            $submittedKey = $validated['api_token'] ?: ($validated['password'] ?: null);
-            if (! empty($submittedKey)) {
-                $updateData['api_token'] = $submittedKey;
-                $updateData['password'] = $submittedKey;
-            }
+        $provider = SmsProviderAccount::getActiveAccount() ?? SmsProviderAccount::first();
+        $isNewProvider = ! $provider;
+        if ($isNewProvider) {
+            $provider = new SmsProviderAccount([
+                'provider_name' => 'DarSMS',
+                'environment' => 'live',
+                'balance_credits_cached' => 0,
+            ]);
+        }
 
-            // Detect provider and fetch live balance
-            $activeKey = $updateData['api_token']
-                ?? ($updateData['password']
-                ?? ($provider->api_token ?: ($provider->password ?: config('darsms.api_key', env('DARSMS_API_KEY')))));
-            $baseUrl = strtolower($validated['base_url']);
+        $updateData = [
+            'sender_id' => $validated['sender_id'],
+            'base_url' => $validated['base_url'],
+            'username' => $validated['username'],
+            'is_active' => $validated['is_active'],
+        ];
+        $submittedKey = ($validated['api_token'] ?? null) ?: (($validated['password'] ?? null) ?: null);
+        if (! empty($submittedKey)) {
+            $updateData['api_token'] = $submittedKey;
+            $updateData['password'] = $submittedKey;
+        }
 
-            if (str_contains($baseUrl, 'darsms.co.tz') || strtolower($validated['sender_id']) === 'darsms') {
-                $updateData['provider_name'] = 'DarSMS';
-                if (! empty($activeKey)) {
-                    try {
-                        $http = Http::timeout(10);
-                        if (! filter_var(config('swalasms.verify_tls', true), FILTER_VALIDATE_BOOLEAN)) {
-                            $http = $http->withoutVerifying();
-                        }
-                        $balRes = $http
-                            ->withHeaders([
-                                'X-API-Key' => $activeKey,
-                                'Accept' => 'application/json',
-                            ])
-                            ->get(rtrim($validated['base_url'], '/').'/integrations/balance');
+        // Detect provider and fetch live balance
+        $activeKey = $updateData['api_token']
+            ?? ($updateData['password']
+            ?? ($provider->api_token ?: ($provider->password ?: config('darsms.api_key', env('DARSMS_API_KEY')))));
+        $baseUrl = strtolower($validated['base_url']);
+        $authError = null;
 
-                        if ($balRes->successful() && isset($balRes->json()['data']['sms_balance'])) {
-                            $updateData['balance_credits_cached'] = (int) $balRes->json()['data']['sms_balance'];
-                            $updateData['balance_checked_at'] = now();
-                        }
-                    } catch (\Throwable $e) {
+        if (str_contains($baseUrl, 'darsms.co.tz') || strtolower($validated['sender_id']) === 'darsms') {
+            $updateData['provider_name'] = 'DarSMS';
+            if (! empty($activeKey)) {
+                try {
+                    $http = Http::timeout(10);
+                    if (! filter_var(config('swalasms.verify_tls', true), FILTER_VALIDATE_BOOLEAN)) {
+                        $http = $http->withoutVerifying();
                     }
-                }
-            } elseif (str_contains($baseUrl, 'swalasms.com')) {
-                $updateData['provider_name'] = 'SwalaSMS';
-                if (! empty($activeKey)) {
-                    try {
-                        $http = Http::timeout(10);
-                        if (! filter_var(config('swalasms.verify_tls', true), FILTER_VALIDATE_BOOLEAN)) {
-                            $http = $http->withoutVerifying();
-                        }
-                        $balRes = $http
-                            ->withToken($activeKey)
-                            ->get(rtrim($validated['base_url'], '/').'/v1/balance');
-                        if ($balRes->successful() && isset($balRes->json()['data']['balance'])) {
-                            $updateData['balance_credits_cached'] = (int) $balRes->json()['data']['balance'];
-                            $updateData['balance_checked_at'] = now();
-                        }
-                    } catch (\Throwable $e) {
+                    $balRes = $http
+                        ->withHeaders([
+                            'X-API-Key' => $activeKey,
+                            'Accept' => 'application/json',
+                        ])
+                        ->get(rtrim($validated['base_url'], '/').'/integrations/balance');
+
+                    if ($balRes->successful() && isset($balRes->json()['data']['sms_balance'])) {
+                        $updateData['balance_credits_cached'] = (int) $balRes->json()['data']['sms_balance'];
+                        $updateData['balance_checked_at'] = now();
+                    } elseif ($balRes->status() === 401) {
+                        $authError = 'Settings zimehifadhiwa, lakini API Key ya Dar SMS imekataliwa (401 Invalid API key). Hakikisha umeweka API Key halali kutoka dev.darsms.co.tz.';
                     }
+                } catch (\Throwable $e) {
+                }
+            } elseif ($validated['is_active']) {
+                $authError = 'Settings zimehifadhiwa, lakini hakuna Dar SMS API Key iliyowekwa au inayoweza kusomwa. Tafadhali weka API Key halali.';
+            }
+        } elseif (str_contains($baseUrl, 'swalasms.com')) {
+            $updateData['provider_name'] = 'SwalaSMS';
+            if (! empty($activeKey)) {
+                try {
+                    $http = Http::timeout(10);
+                    if (! filter_var(config('swalasms.verify_tls', true), FILTER_VALIDATE_BOOLEAN)) {
+                        $http = $http->withoutVerifying();
+                    }
+                    $balRes = $http
+                        ->withToken($activeKey)
+                        ->get(rtrim($validated['base_url'], '/').'/v1/balance');
+                    if ($balRes->successful() && isset($balRes->json()['data']['balance'])) {
+                        $updateData['balance_credits_cached'] = (int) $balRes->json()['data']['balance'];
+                        $updateData['balance_checked_at'] = now();
+                    } elseif ($balRes->status() === 401) {
+                        $authError = 'Settings zimehifadhiwa, lakini API Key imekataliwa (401 Invalid API key).';
+                    }
+                } catch (\Throwable $e) {
                 }
             }
+        }
 
-            $provider->update($updateData);
+        $provider->fill($updateData);
+        $provider->save();
+
+        if ($authError) {
+            return redirect()->back()->with('error', $authError);
         }
 
         return redirect()->back()->with('success', 'SMS Gateway API settings updated & synchronized successfully.');

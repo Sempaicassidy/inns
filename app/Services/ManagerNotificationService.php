@@ -2,14 +2,20 @@
 
 namespace App\Services;
 
+use App\Models\Expense;
+use App\Models\Folio;
+use App\Models\InventoryItem;
 use App\Models\ManagerNotificationSetting;
 use App\Models\Payment;
+use App\Models\PosItem;
 use App\Models\PosOrder;
+use App\Models\PosOrderItem;
 use App\Models\Property;
 use App\Models\Reservation;
 use App\Models\Room;
 use App\Models\SmsMessage;
 use App\Models\SmsWallet;
+use App\Models\Stay;
 use App\Models\Tenant;
 use App\Models\User;
 use Carbon\Carbon;
@@ -211,21 +217,36 @@ class ManagerNotificationService
     }
 
     /**
-     * Aggregate Live Daily Performance Data for Morning / Scheduled Daily Report
+     * Aggregate Live Daily or Date-Range Executive Performance & P&L Data
      */
-    public function aggregateDailyReportData(string $tenantId, ?string $propertyId = null, ?Carbon $targetDate = null, string $timezone = 'Africa/Dar_es_Salaam'): array
-    {
+    public function aggregateDailyReportData(
+        string $tenantId,
+        ?string $propertyId = null,
+        ?Carbon $startDate = null,
+        string $timezone = 'Africa/Dar_es_Salaam',
+        ?Carbon $endDate = null
+    ): array {
         $tz = $timezone ?: 'Africa/Dar_es_Salaam';
-        $date = $targetDate ? $targetDate->copy()->timezone($tz) : Carbon::now($tz);
-        $dateString = $date->toDateString();
-        $utcStart = $date->copy()->startOfDay()->utc();
-        $utcEnd = $date->copy()->endOfDay()->utc();
+        $rangeStart = $startDate ? $startDate->copy()->timezone($tz)->startOfDay() : Carbon::now($tz)->startOfDay();
+        $rangeEnd = $endDate ? $endDate->copy()->timezone($tz)->endOfDay() : $rangeStart->copy()->endOfDay();
+
+        if ($rangeEnd->lt($rangeStart)) {
+            [$rangeStart, $rangeEnd] = [$rangeEnd->copy()->startOfDay(), $rangeStart->copy()->endOfDay()];
+        }
+
+        $startDateStr = $rangeStart->toDateString();
+        $endDateStr = $rangeEnd->toDateString();
+        $isSingleDay = $startDateStr === $endDateStr;
+        $daysCount = max(1, (int) $rangeStart->copy()->startOfDay()->diffInDays($rangeEnd->copy()->startOfDay()) + 1);
+
+        $utcStart = $rangeStart->copy()->utc();
+        $utcEnd = $rangeEnd->copy()->utc();
         $nowFormatted = Carbon::now($tz)->format('d/m/Y H:i');
 
         $property = $propertyId ? Property::find($propertyId) : Property::where('tenant_id', $tenantId)->first();
         $propertyName = $property?->name ?? 'THE INNS Property';
 
-        // 1. Rooms Occupancy Statistics
+        // 1. Rooms & Housekeeping Live State
         $roomsQuery = Room::where('tenant_id', $tenantId);
         if ($propertyId) {
             $roomsQuery->where('property_id', $propertyId);
@@ -233,103 +254,263 @@ class ManagerNotificationService
         $totalRooms = $roomsQuery->count();
         $occupiedRooms = (clone $roomsQuery)->where('status_occupancy', 'occupied')->count();
         $availableRooms = (clone $roomsQuery)->where('status_occupancy', 'vacant')->where('status_hk', 'clean')->count();
+        $cleanRooms = (clone $roomsQuery)->where('status_hk', 'clean')->count();
         $dirtyRooms = (clone $roomsQuery)->where('status_hk', 'dirty')->count();
         $maintenanceRooms = (clone $roomsQuery)->where('status_occupancy', 'maintenance')->count();
 
         $occupancyRate = $totalRooms > 0 ? round(($occupiedRooms / $totalRooms) * 100, 1) : 0;
 
-        // In-House & Reservations for target date
-        $reservationsToday = Reservation::where('tenant_id', $tenantId)
+        // Bookings, Check-Ins, Check-Outs & Expected Arrivals/Departures in Range
+        $reservationsInRange = Reservation::where('tenant_id', $tenantId)
             ->when($propertyId, fn ($q) => $q->where('property_id', $propertyId))
             ->whereBetween('created_at', [$utcStart, $utcEnd])
+            ->count();
+
+        $checkInsCount = Stay::where('tenant_id', $tenantId)
+            ->when($propertyId, fn ($q) => $q->whereHas('room', fn ($r) => $r->where('property_id', $propertyId)))
+            ->whereBetween('checked_in_at', [$utcStart, $utcEnd])
+            ->count();
+
+        $checkOutsCount = Stay::where('tenant_id', $tenantId)
+            ->when($propertyId, fn ($q) => $q->whereHas('room', fn ($r) => $r->where('property_id', $propertyId)))
+            ->whereBetween('checked_out_at', [$utcStart, $utcEnd])
             ->count();
 
         $arrivalsExpected = Reservation::where('tenant_id', $tenantId)
             ->when($propertyId, fn ($q) => $q->where('property_id', $propertyId))
-            ->whereDate('check_in', $dateString)
+            ->whereDate('check_in', '>=', $startDateStr)
+            ->whereDate('check_in', '<=', $endDateStr)
             ->count();
 
         $departuresExpected = Reservation::where('tenant_id', $tenantId)
             ->when($propertyId, fn ($q) => $q->where('property_id', $propertyId))
-            ->whereDate('check_out', $dateString)
+            ->whereDate('check_out', '>=', $startDateStr)
+            ->whereDate('check_out', '<=', $endDateStr)
             ->count();
 
         // 2. Financial Collections - Room Accommodation
-        $roomPaymentsTodayMinor = (int) Payment::where('tenant_id', $tenantId)
+        $roomPaymentsQuery = Payment::where('tenant_id', $tenantId)
+            ->when($propertyId, fn ($q) => $q->whereHas('folio', fn ($f) => $f->where('property_id', $propertyId)))
             ->whereBetween('created_at', [$utcStart, $utcEnd])
-            ->where('status', 'confirmed')
-            ->sum('amount_minor');
+            ->where('status', 'confirmed');
 
-        // 3. Restaurant POS Sales
-        $restaurantOrdersToday = PosOrder::where('tenant_id', $tenantId)
+        $roomPaymentsMinor = (int) (clone $roomPaymentsQuery)->sum('amount_minor');
+
+        // 3. Restaurant & Bar POS Sales + COGS
+        $restaurantOrdersQuery = PosOrder::where('tenant_id', $tenantId)
+            ->when($propertyId, fn ($q) => $q->where('property_id', $propertyId))
             ->where('outlet_type', 'restaurant')
             ->whereBetween('created_at', [$utcStart, $utcEnd]);
 
-        $restaurantOrdersCount = (clone $restaurantOrdersToday)->count();
-        $restaurantRevenueMinor = (int) (clone $restaurantOrdersToday)
+        $restaurantOrdersCount = (clone $restaurantOrdersQuery)
+            ->whereIn('payment_status', ['paid', 'posted_to_room'])
+            ->count();
+        $restaurantRevenueMinor = (int) (clone $restaurantOrdersQuery)
             ->whereIn('payment_status', ['paid', 'posted_to_room'])
             ->sum('total_minor');
 
-        // 4. Grocery Minimart POS Sales
-        $groceryOrdersToday = PosOrder::where('tenant_id', $tenantId)
+        $restaurantCogsMinor = $restaurantRevenueMinor > 0
+            ? (int) PosOrderItem::whereHas('order', function ($q) use ($tenantId, $propertyId, $utcStart, $utcEnd) {
+                $q->where('tenant_id', $tenantId)
+                    ->when($propertyId, fn ($sub) => $sub->where('property_id', $propertyId))
+                    ->where('outlet_type', 'restaurant')
+                    ->whereBetween('created_at', [$utcStart, $utcEnd])
+                    ->whereIn('payment_status', ['paid', 'posted_to_room']);
+            })->join('pos_items', 'pos_order_items.pos_item_id', '=', 'pos_items.id')
+                ->selectRaw('sum(pos_order_items.quantity * coalesce(pos_items.cost_price_minor, 0)) as cogs')
+                ->value('cogs')
+            : 0;
+
+        // 4. Supermarket / Grocery Minimart POS Sales + COGS + Low Stock
+        $groceryOrdersQuery = PosOrder::where('tenant_id', $tenantId)
+            ->when($propertyId, fn ($q) => $q->where('property_id', $propertyId))
             ->where('outlet_type', 'grocery')
             ->whereBetween('created_at', [$utcStart, $utcEnd]);
 
-        $groceryOrdersCount = (clone $groceryOrdersToday)->count();
-        $groceryRevenueMinor = (int) (clone $groceryOrdersToday)
+        $groceryOrdersCount = (clone $groceryOrdersQuery)
+            ->whereIn('payment_status', ['paid', 'posted_to_room'])
+            ->count();
+        $groceryRevenueMinor = (int) (clone $groceryOrdersQuery)
             ->whereIn('payment_status', ['paid', 'posted_to_room'])
             ->sum('total_minor');
 
-        // 5. Total Daily Revenue (Rooms + Restaurant + Grocery)
-        $totalDailyGrossRevenueMinor = $roomPaymentsTodayMinor + $restaurantRevenueMinor + $groceryRevenueMinor;
+        $groceryCogsMinor = $groceryRevenueMinor > 0
+            ? (int) PosOrderItem::whereHas('order', function ($q) use ($tenantId, $propertyId, $utcStart, $utcEnd) {
+                $q->where('tenant_id', $tenantId)
+                    ->when($propertyId, fn ($sub) => $sub->where('property_id', $propertyId))
+                    ->where('outlet_type', 'grocery')
+                    ->whereBetween('created_at', [$utcStart, $utcEnd])
+                    ->whereIn('payment_status', ['paid', 'posted_to_room']);
+            })->join('pos_items', 'pos_order_items.pos_item_id', '=', 'pos_items.id')
+                ->selectRaw('sum(pos_order_items.quantity * coalesce(pos_items.cost_price_minor, 0)) as cogs')
+                ->value('cogs')
+            : 0;
 
-        // Payment Methods Breakdown
-        $paymentsByMethod = Payment::where('tenant_id', $tenantId)
-            ->whereBetween('created_at', [$utcStart, $utcEnd])
-            ->where('status', 'confirmed')
+        $groceryLowStockCount = PosItem::where('tenant_id', $tenantId)
+            ->when($propertyId, fn ($q) => $q->where('property_id', $propertyId))
+            ->where('department', 'grocery')
+            ->where('is_available', true)
+            ->whereColumn('stock_quantity', '<=', 'reorder_level')
+            ->count();
+
+        $storeLowStockCount = InventoryItem::where('tenant_id', $tenantId)
+            ->when($propertyId, fn ($q) => $q->where('property_id', $propertyId))
+            ->where('is_active', true)
+            ->whereColumn('current_quantity', '<=', 'reorder_level')
+            ->count();
+
+        $lowStockCount = $groceryLowStockCount + $storeLowStockCount;
+
+        // 5. P&L Financial Summary: Revenue, Cost of Sales, Gross Profit, Expenses, Net Profit
+        $totalRevenueMinor = $roomPaymentsMinor + $restaurantRevenueMinor + $groceryRevenueMinor;
+        $totalCogsMinor = $restaurantCogsMinor + $groceryCogsMinor;
+        $grossProfitMinor = $totalRevenueMinor - $totalCogsMinor;
+        $grossMarginPct = $totalRevenueMinor > 0 ? round(($grossProfitMinor / $totalRevenueMinor) * 100, 1) : 0.0;
+
+        $expensesMinor = (int) Expense::where('tenant_id', $tenantId)
+            ->when($propertyId, fn ($q) => $q->where(fn ($sub) => $sub->where('property_id', $propertyId)->orWhereNull('property_id')))
+            ->whereDate('expense_date', '>=', $startDateStr)
+            ->whereDate('expense_date', '<=', $endDateStr)
+            ->where('status', '!=', 'rejected')
+            ->sum('amount_minor');
+
+        $netProfitMinor = $grossProfitMinor - $expensesMinor;
+        $netMarginPct = $totalRevenueMinor > 0 ? round(($netProfitMinor / $totalRevenueMinor) * 100, 1) : 0.0;
+
+        $openFoliosDueMinor = (int) Folio::where('tenant_id', $tenantId)
+            ->when($propertyId, fn ($q) => $q->where('property_id', $propertyId))
+            ->where('status', 'open')
+            ->where('balance_minor', '>', 0)
+            ->sum('balance_minor');
+
+        // Payment Methods Mix (Cash vs Digital across confirmed Payments + directly paid POS Orders)
+        $paymentsByMethod = (clone $roomPaymentsQuery)
             ->selectRaw('payment_method, sum(amount_minor) as total_amount')
             ->groupBy('payment_method')
             ->pluck('total_amount', 'payment_method')
             ->toArray();
 
+        $posPaidByMethod = PosOrder::where('tenant_id', $tenantId)
+            ->when($propertyId, fn ($q) => $q->where('property_id', $propertyId))
+            ->whereBetween('created_at', [$utcStart, $utcEnd])
+            ->where('payment_status', 'paid')
+            ->selectRaw('payment_method, sum(total_minor) as total_amount')
+            ->groupBy('payment_method')
+            ->pluck('total_amount', 'payment_method')
+            ->toArray();
+
+        $cashMinor = 0;
+        $digitalMinor = 0;
+        foreach ([$paymentsByMethod, $posPaidByMethod] as $methodMap) {
+            foreach ($methodMap as $method => $amt) {
+                $m = strtolower(trim((string) $method));
+                if ($m === 'cash') {
+                    $cashMinor += (int) $amt;
+                } else {
+                    $digitalMinor += (int) $amt;
+                }
+            }
+        }
+
+        // 6. Prior Equivalent Period Comparison (for Smart Business Comment)
+        $priorStartUtc = $rangeStart->copy()->subDays($daysCount)->startOfDay()->utc();
+        $priorEndUtc = $rangeStart->copy()->subDay()->endOfDay()->utc();
+
+        $priorRoomMinor = (int) Payment::where('tenant_id', $tenantId)
+            ->when($propertyId, fn ($q) => $q->whereHas('folio', fn ($f) => $f->where('property_id', $propertyId)))
+            ->whereBetween('created_at', [$priorStartUtc, $priorEndUtc])
+            ->where('status', 'confirmed')
+            ->sum('amount_minor');
+
+        $priorPosMinor = (int) PosOrder::where('tenant_id', $tenantId)
+            ->when($propertyId, fn ($q) => $q->where('property_id', $propertyId))
+            ->whereBetween('created_at', [$priorStartUtc, $priorEndUtc])
+            ->whereIn('payment_status', ['paid', 'posted_to_room'])
+            ->sum('total_minor');
+
+        $priorRevenueMinor = $priorRoomMinor + $priorPosMinor;
+        $revChangePct = $priorRevenueMinor > 0
+            ? round((($totalRevenueMinor - $priorRevenueMinor) / $priorRevenueMinor) * 100, 1)
+            : null;
+
         return [
             'tenantId' => $tenantId,
             'propertyId' => $propertyId,
             'propertyName' => $propertyName,
-            'reportDateIso' => $dateString,
-            'reportDate' => $date->format('d/m/Y'),
+            'reportDateIso' => $startDateStr,
+            'startDateIso' => $startDateStr,
+            'endDateIso' => $endDateStr,
+            'isSingleDay' => $isSingleDay,
+            'daysCount' => $daysCount,
+            'reportDate' => $isSingleDay
+                ? $rangeStart->format('d/m/Y')
+                : $rangeStart->format('d/m/Y').' - '.$rangeEnd->format('d/m/Y'),
+            'periodContextId' => $isSingleDay ? $startDateStr : "{$startDateStr}_to_{$endDateStr}",
             'generatedAt' => $nowFormatted,
             'timezone' => $tz,
             'rooms' => [
                 'total' => $totalRooms,
                 'occupied' => $occupiedRooms,
                 'available' => $availableRooms,
+                'clean' => $cleanRooms,
                 'dirty' => $dirtyRooms,
                 'maintenance' => $maintenanceRooms,
                 'occupancyRate' => $occupancyRate,
-                'reservationsToday' => $reservationsToday,
+                'reservationsToday' => $reservationsInRange,
+                'reservationsInRange' => $reservationsInRange,
+                'checkIns' => $checkInsCount,
+                'checkOuts' => $checkOutsCount,
                 'arrivalsExpected' => $arrivalsExpected,
                 'departuresExpected' => $departuresExpected,
+            ],
+            'housekeeping' => [
+                'clean' => $cleanRooms,
+                'dirty' => $dirtyRooms,
+                'maintenance' => $maintenanceRooms,
             ],
             'restaurant' => [
                 'ordersCount' => $restaurantOrdersCount,
                 'revenueMinor' => $restaurantRevenueMinor,
                 'revenueFormatted' => number_format($restaurantRevenueMinor / 100),
+                'cogsMinor' => $restaurantCogsMinor,
+                'cogsFormatted' => number_format($restaurantCogsMinor / 100),
             ],
             'grocery' => [
                 'ordersCount' => $groceryOrdersCount,
                 'revenueMinor' => $groceryRevenueMinor,
                 'revenueFormatted' => number_format($groceryRevenueMinor / 100),
+                'cogsMinor' => $groceryCogsMinor,
+                'cogsFormatted' => number_format($groceryCogsMinor / 100),
+                'lowStockCount' => $lowStockCount,
             ],
             'revenue' => [
-                'roomMinor' => $roomPaymentsTodayMinor,
-                'roomFormatted' => number_format($roomPaymentsTodayMinor / 100),
+                'roomMinor' => $roomPaymentsMinor,
+                'roomFormatted' => number_format($roomPaymentsMinor / 100),
                 'restaurantMinor' => $restaurantRevenueMinor,
                 'restaurantFormatted' => number_format($restaurantRevenueMinor / 100),
                 'groceryMinor' => $groceryRevenueMinor,
                 'groceryFormatted' => number_format($groceryRevenueMinor / 100),
-                'totalGrossMinor' => $totalDailyGrossRevenueMinor,
-                'totalGrossFormatted' => number_format($totalDailyGrossRevenueMinor / 100),
+                'totalGrossMinor' => $totalRevenueMinor,
+                'totalGrossFormatted' => number_format($totalRevenueMinor / 100),
+                'cogsMinor' => $totalCogsMinor,
+                'cogsFormatted' => number_format($totalCogsMinor / 100),
+                'grossProfitMinor' => $grossProfitMinor,
+                'grossProfitFormatted' => number_format($grossProfitMinor / 100),
+                'grossMarginPct' => $grossMarginPct,
+                'expensesMinor' => $expensesMinor,
+                'expensesFormatted' => number_format($expensesMinor / 100),
+                'netProfitMinor' => $netProfitMinor,
+                'netProfitFormatted' => number_format(abs($netProfitMinor) / 100),
+                'isNetLoss' => $netProfitMinor < 0,
+                'netMarginPct' => $netMarginPct,
+                'openDueMinor' => $openFoliosDueMinor,
+                'openDueFormatted' => number_format($openFoliosDueMinor / 100),
+                'cashMinor' => $cashMinor,
+                'cashFormatted' => number_format($cashMinor / 100),
+                'digitalMinor' => $digitalMinor,
+                'digitalFormatted' => number_format($digitalMinor / 100),
+                'priorRevenueMinor' => $priorRevenueMinor,
+                'revChangePct' => $revChangePct,
                 'byMethod' => $paymentsByMethod,
             ],
         ];
@@ -425,28 +606,62 @@ class ManagerNotificationService
     }
 
     /**
-     * Build a compact GSM-friendly Daily Executive SMS report for a Tenant Owner.
+     * Build a professional, compact GSM-7 Executive P&L & Departmental SMS report for a Tenant Owner.
      */
-    public function buildOwnerDailySmsReport(Tenant $tenant, ?string $propertyId = null, ?Carbon $reportDate = null): array
-    {
+    public function buildOwnerDailySmsReport(
+        Tenant $tenant,
+        ?string $propertyId = null,
+        ?Carbon $startDate = null,
+        ?Carbon $endDate = null
+    ): array {
         $property = $propertyId
             ? Property::where('tenant_id', $tenant->id)->find($propertyId)
             : Property::where('tenant_id', $tenant->id)->orderByDesc('is_main')->first();
 
         $tz = $property?->timezone ?: 'Africa/Dar_es_Salaam';
-        $targetDate = $reportDate ? $reportDate->copy()->timezone($tz) : Carbon::now($tz)->subDay();
+        $rangeStart = $startDate ? $startDate->copy()->timezone($tz) : Carbon::now($tz)->subDay();
+        $rangeEnd = $endDate ? $endDate->copy()->timezone($tz) : $rangeStart->copy();
 
-        $data = $this->aggregateDailyReportData((string) $tenant->id, $property?->id, $targetDate, $tz);
+        $data = $this->aggregateDailyReportData((string) $tenant->id, $property?->id, $rangeStart, $tz, $rangeEnd);
         $brand = trim((string) ($tenant->settings['system_name'] ?? $tenant->name ?? $data['propertyName']));
         $owner = $this->resolveOwnerRecipients($tenant, $property?->id);
 
-        $smsText = "{$brand} Report ({$data['reportDate']}):\n"
-            ."Rooms: {$data['rooms']['occupied']}/{$data['rooms']['total']} Occ ({$data['rooms']['occupancyRate']}%)\n"
-            ."Room Rev: TZS {$data['revenue']['roomFormatted']}\n"
-            ."Restaurant: TZS {$data['restaurant']['revenueFormatted']} ({$data['restaurant']['ordersCount']})\n"
-            ."Supermarket: TZS {$data['grocery']['revenueFormatted']} ({$data['grocery']['ordersCount']})\n"
-            ."Total Rev: TZS {$data['revenue']['totalGrossFormatted']}\n"
-            ."Time: {$data['generatedAt']} EAT";
+        $rooms = $data['rooms'];
+        $hk = $data['housekeeping'];
+        $rest = $data['restaurant'];
+        $groc = $data['grocery'];
+        $rev = $data['revenue'];
+
+        $hkNote = $hk['maintenance'] > 0
+            ? "{$hk['maintenance']} maint"
+            : ($hk['dirty'] > 0 ? 'turnover active' : 'all clean');
+        $restNote = $rest['ordersCount'] >= 20 ? 'busy' : ($rest['ordersCount'] > 0 ? 'steady' : 'no sales');
+        $storeNote = $groc['lowStockCount'] > 0 ? "{$groc['lowStockCount']} low stock" : ($groc['ordersCount'] > 0 ? 'stock ok' : 'no sales');
+
+        $netLabel = $rev['isNetLoss'] ? 'Net Loss' : 'Net Profit';
+        $netAmountStr = ($rev['isNetLoss'] ? '-' : '').$rev['netProfitFormatted'];
+        $cashCompact = $this->formatCompactTzs((int) $rev['cashMinor']);
+        $digCompact = $this->formatCompactTzs((int) $rev['digitalMinor']);
+
+        $periodLine = $data['isSingleDay']
+            ? "Date: {$data['reportDate']}"
+            : "Period: {$data['reportDate']} ({$data['daysCount']}d)";
+
+        $comment = $this->buildBusinessComment($data);
+
+        $smsText = "EXECUTIVE REPORT: {$brand}\n"
+            ."{$periodLine}\n"
+            ."1.Front Office & Rooms: TZS {$rev['roomFormatted']} | Occ {$rooms['occupied']}/{$rooms['total']}({$rooms['occupancyRate']}%), In {$rooms['checkIns']} Out {$rooms['checkOuts']} Bk {$rooms['reservationsInRange']}\n"
+            ."2.Housekeeping: {$hk['clean']} Clean, {$hk['dirty']} Dirty ({$hkNote})\n"
+            ."3.Restaurant & Bar: TZS {$rest['revenueFormatted']} ({$rest['ordersCount']} orders, {$restNote})\n"
+            ."4.Supermarket & Store: TZS {$groc['revenueFormatted']} ({$groc['ordersCount']} sales, {$storeNote})\n"
+            ."5.Finance (TZS):\n"
+            ." -Revenue: {$rev['totalGrossFormatted']} (Cash {$cashCompact} | Dig {$digCompact})\n"
+            ." -Cost of Sales: {$rev['cogsFormatted']}\n"
+            ." -Gross Profit: {$rev['grossProfitFormatted']} ({$rev['grossMarginPct']}%)\n"
+            ." -Expenses: {$rev['expensesFormatted']} | Due: {$rev['openDueFormatted']}\n"
+            ." -{$netLabel}: {$netAmountStr} ({$rev['netMarginPct']}%)\n"
+            ."Comment: {$comment}";
 
         $segmentInfo = $this->smsService->calculateSegments($smsText);
 
@@ -455,15 +670,111 @@ class ManagerNotificationService
             'tenant_name' => $tenant->name,
             'property_id' => $property?->id,
             'property_name' => $data['propertyName'],
-            'report_date' => $data['reportDateIso'],
+            'report_date' => $data['startDateIso'],
+            'start_date' => $data['startDateIso'],
+            'end_date' => $data['endDateIso'],
+            'days_count' => $data['daysCount'],
+            'period_context_id' => $data['periodContextId'],
             'report_date_display' => $data['reportDate'],
             'timezone' => $tz,
             'owner' => $owner,
             'metrics' => $data,
+            'business_comment' => $comment,
             'sms_text' => $smsText,
             'characters' => (int) ($segmentInfo['characters'] ?? mb_strlen($smsText)),
             'segments' => (int) ($segmentInfo['segments'] ?? 1),
         ];
+    }
+
+    /**
+     * Format minor currency into concise human-readable TZS (e.g. 1.92M, 450K) for compact sub-breakdowns.
+     */
+    protected function formatCompactTzs(int $minor): string
+    {
+        $tzs = $minor / 100;
+        $abs = abs($tzs);
+        $sign = $tzs < 0 ? '-' : '';
+
+        if ($abs >= 1_000_000) {
+            return $sign.rtrim(rtrim(number_format($abs / 1_000_000, 2, '.', ''), '0'), '.').'M';
+        }
+        if ($abs >= 1_000) {
+            return $sign.rtrim(rtrim(number_format($abs / 1_000, 1, '.', ''), '0'), '.').'K';
+        }
+
+        return $sign.number_format((int) round($abs));
+    }
+
+    /**
+     * Generate a concise executive comment summarizing trend, top revenue driver, profitability, and action items.
+     */
+    protected function buildBusinessComment(array $data): string
+    {
+        $rev = $data['revenue'];
+        $rooms = $data['rooms'];
+        $hk = $data['housekeeping'];
+        $groc = $data['grocery'];
+        $totalRev = (int) $rev['totalGrossMinor'];
+        $daysLabel = $data['isSingleDay'] ? 'prev day' : "prior {$data['daysCount']}d";
+
+        $leadParts = [];
+        $profitNote = '';
+
+        if ($totalRev <= 0) {
+            $leadParts[] = 'No sales recorded in period';
+            if ($rooms['occupancyRate'] < 30 && $rooms['total'] > 0) {
+                $profitNote = "Low occ ({$rooms['occupancyRate']}%)";
+            }
+        } else {
+            if ($rev['revChangePct'] !== null) {
+                $sign = $rev['revChangePct'] >= 0 ? '+' : '';
+                $leadParts[] = "Rev {$sign}{$rev['revChangePct']}% vs {$daysLabel}";
+            }
+
+            $drivers = [
+                'Rooms' => (int) $rev['roomMinor'],
+                'Rest' => (int) $rev['restaurantMinor'],
+                'Market' => (int) $rev['groceryMinor'],
+            ];
+            arsort($drivers);
+            $topName = (string) array_key_first($drivers);
+            $topShare = (int) round(($drivers[$topName] / $totalRev) * 100);
+            $leadParts[] = "{$topName} led ({$topShare}%)";
+
+            if ($rev['isNetLoss']) {
+                $profitNote = 'Net Loss: review expenses';
+            } elseif ($rev['netMarginPct'] >= 35) {
+                $profitNote = 'Strong Net Profit';
+            } elseif ($rev['netMarginPct'] >= 10) {
+                $profitNote = 'Healthy Net Profit';
+            } else {
+                $profitNote = 'Thin margin - watch costs';
+            }
+        }
+
+        // Operational alerts (at most 2 short items)
+        $alerts = [];
+        if ((int) $groc['lowStockCount'] > 0) {
+            $alerts[] = "restock {$groc['lowStockCount']} items";
+        }
+        if ((int) $hk['dirty'] > 0) {
+            $alerts[] = "clear {$hk['dirty']} dirty rooms";
+        }
+        if ((int) $rev['openDueMinor'] > 0 && count($alerts) < 2) {
+            $alerts[] = 'collect TZS '.$this->formatCompactTzs((int) $rev['openDueMinor']).' dues';
+        }
+
+        $summary = implode(', ', $leadParts).'.';
+        if ($profitNote !== '') {
+            $summary .= ' '.$profitNote;
+        }
+        if (! empty($alerts)) {
+            $summary .= '; '.implode(' & ', $alerts).'.';
+        } elseif (! str_ends_with($summary, '.')) {
+            $summary .= '.';
+        }
+
+        return trim($summary);
     }
 
     /**

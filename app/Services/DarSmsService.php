@@ -114,6 +114,17 @@ class DarSmsService
     {
         $startTime = microtime(true);
         $creds = $this->getCredentials();
+        if ($creds['api_key'] === '') {
+            return [
+                'success' => false,
+                'message_id' => null,
+                'status' => 'failed',
+                'error' => 'API Key ya Dar SMS haipo au haijaweza kusomwa (APP_KEY mismatch). Tafadhali hifadhi upya API Key kwenye SaaS Admin -> Gateway Settings au weka DARSMS_API_KEY kwenye .env.',
+                'error_code' => 'MISSING_API_KEY',
+                'provider' => 'Dar SMS',
+            ];
+        }
+
         $finalSenderId = $senderId ?: ($creds['sender_id'] ?: 'DARSMS');
         $endpoint = $creds['base_url'].'/integrations/sms/send';
 
@@ -219,6 +230,14 @@ class DarSmsService
     public function getBalance(): array
     {
         $creds = $this->getCredentials();
+        if ($creds['api_key'] === '') {
+            return [
+                'success' => false,
+                'error' => 'API Key ya Dar SMS haipo au haijaweza kusomwa (APP_KEY mismatch).',
+                'provider' => 'Dar SMS',
+            ];
+        }
+
         $endpoint = $creds['base_url'].'/integrations/balance';
 
         try {

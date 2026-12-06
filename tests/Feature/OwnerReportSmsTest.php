@@ -2,8 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Models\Expense;
 use App\Models\ManagerNotificationSetting;
+use App\Models\PosCategory;
+use App\Models\PosItem;
 use App\Models\PosOrder;
+use App\Models\PosOrderItem;
 use App\Models\Property;
 use App\Models\Room;
 use App\Models\RoomType;
@@ -157,7 +161,249 @@ class OwnerReportSmsTest extends TestCase
             ->assertJsonPath('metrics.revenue.groceryFormatted', '15,000')
             ->assertJsonPath('metrics.revenue.totalGrossFormatted', '40,000');
 
-        $this->assertStringContainsString('Total Rev: TZS 40,000', $response->json('sms_text'));
+        $this->assertStringContainsString('EXECUTIVE REPORT: Serengeti Crown Hotel', $response->json('sms_text'));
+        $this->assertStringContainsString('1.Front Office & Rooms:', $response->json('sms_text'));
+        $this->assertStringContainsString('2.Housekeeping:', $response->json('sms_text'));
+        $this->assertStringContainsString('3.Restaurant & Bar:', $response->json('sms_text'));
+        $this->assertStringContainsString('4.Supermarket & Store:', $response->json('sms_text'));
+        $this->assertStringContainsString('5.Finance (TZS):', $response->json('sms_text'));
+        $this->assertStringContainsString('-Revenue: 40,000', $response->json('sms_text'));
+        $this->assertStringContainsString('-Gross Profit: 40,000', $response->json('sms_text'));
+        $this->assertStringContainsString('-Net Profit: 40,000', $response->json('sms_text'));
+        $this->assertStringContainsString('Comment:', $response->json('sms_text'));
+    }
+
+    public function test_super_admin_can_preview_and_send_date_range_executive_pnl_report(): void
+    {
+        $this->seedDarSmsProvider();
+        $superAdmin = $this->createSuperAdmin();
+
+        Http::fake([
+            '*/integrations/sms/send' => Http::response([
+                'success' => true,
+                'data' => ['message_ids' => ['DAR-RNG-1']],
+            ], 200),
+        ]);
+
+        $tenant = Tenant::create([
+            'name' => 'Kilimanjaro Grand',
+            'slug' => 'kilimanjaro-grand',
+            'plan' => 'enterprise',
+            'is_active' => true,
+        ]);
+
+        $property = Property::create([
+            'tenant_id' => $tenant->id,
+            'name' => 'Kili Main',
+            'code' => 'KIL01',
+            'is_main' => true,
+            'is_active' => true,
+        ]);
+
+        $owner = User::factory()->create([
+            'tenant_id' => $tenant->id,
+            'property_id' => $property->id,
+            'name' => 'Juma Owner',
+            'phone' => '+255754999000',
+            'role' => 'owner',
+            'roles' => ['owner'],
+            'status' => 'active',
+        ]);
+
+        $roomType = RoomType::create([
+            'tenant_id' => $tenant->id,
+            'property_id' => $property->id,
+            'name' => 'Executive',
+            'code' => 'EXC',
+            'base_rate_minor' => 20000000,
+            'max_occupancy' => 2,
+            'is_active' => true,
+        ]);
+
+        Room::create([
+            'tenant_id' => $tenant->id,
+            'property_id' => $property->id,
+            'room_type_id' => $roomType->id,
+            'room_number' => '201',
+            'status_occupancy' => 'occupied',
+            'status_hk' => 'dirty',
+            'is_active' => true,
+        ]);
+
+        $restCategory = PosCategory::create([
+            'tenant_id' => $tenant->id,
+            'property_id' => $property->id,
+            'department' => 'restaurant',
+            'name' => 'Grills',
+            'is_active' => true,
+        ]);
+
+        $groceryCategory = PosCategory::create([
+            'tenant_id' => $tenant->id,
+            'property_id' => $property->id,
+            'department' => 'grocery',
+            'name' => 'Beverages',
+            'is_active' => true,
+        ]);
+
+        $menuItem = PosItem::create([
+            'tenant_id' => $tenant->id,
+            'property_id' => $property->id,
+            'pos_category_id' => $restCategory->id,
+            'department' => 'restaurant',
+            'name' => 'Nyama Choma Platter',
+            'price_minor' => 3000000, // TZS 30,000
+            'cost_price_minor' => 1000000, // TZS 10,000 COGS
+            'stock_quantity' => 50,
+            'reorder_level' => 10,
+            'is_available' => true,
+        ]);
+
+        $marketItem = PosItem::create([
+            'tenant_id' => $tenant->id,
+            'property_id' => $property->id,
+            'pos_category_id' => $groceryCategory->id,
+            'department' => 'grocery',
+            'name' => 'Water 1.5L',
+            'price_minor' => 500000, // TZS 5,000
+            'cost_price_minor' => 200000, // TZS 2,000 COGS
+            'stock_quantity' => 3, // Low stock!
+            'reorder_level' => 5,
+            'is_available' => true,
+        ]);
+
+        // Prior 4-day period sale (2026-11-28 EAT): TZS 50,000
+        $priorOrder = PosOrder::create([
+            'tenant_id' => $tenant->id,
+            'property_id' => $property->id,
+            'user_id' => $owner->id,
+            'order_number' => 'POS-PRIOR-1',
+            'outlet_type' => 'restaurant',
+            'order_type' => 'dine_in',
+            'subtotal_minor' => 5000000,
+            'tax_minor' => 0,
+            'total_minor' => 5000000,
+            'payment_status' => 'paid',
+            'payment_method' => 'cash',
+            'status' => 'completed',
+        ]);
+        $priorOrder->created_at = Carbon::create(2026, 11, 28, 12, 0, 0, 'Africa/Dar_es_Salaam')->utc();
+        $priorOrder->save();
+
+        // In-range Day 1 (2026-12-01): Restaurant 2x TZS 30,000 = 60,000 (COGS 20,000) via Cash
+        $restOrder = PosOrder::create([
+            'tenant_id' => $tenant->id,
+            'property_id' => $property->id,
+            'user_id' => $owner->id,
+            'order_number' => 'POS-RNG-1',
+            'outlet_type' => 'restaurant',
+            'order_type' => 'dine_in',
+            'subtotal_minor' => 6000000,
+            'tax_minor' => 0,
+            'total_minor' => 6000000,
+            'payment_status' => 'paid',
+            'payment_method' => 'cash',
+            'status' => 'completed',
+        ]);
+        $restOrder->created_at = Carbon::create(2026, 12, 1, 13, 0, 0, 'Africa/Dar_es_Salaam')->utc();
+        $restOrder->save();
+        PosOrderItem::create([
+            'pos_order_id' => $restOrder->id,
+            'pos_item_id' => $menuItem->id,
+            'item_name' => $menuItem->name,
+            'unit_price_minor' => 3000000,
+            'quantity' => 2,
+            'total_minor' => 6000000,
+        ]);
+
+        // In-range Day 4 (2026-12-04): Grocery 4x TZS 5,000 = 20,000 (COGS 8,000) via M-Pesa (Digital)
+        $grocOrder = PosOrder::create([
+            'tenant_id' => $tenant->id,
+            'property_id' => $property->id,
+            'user_id' => $owner->id,
+            'order_number' => 'POS-RNG-2',
+            'outlet_type' => 'grocery',
+            'order_type' => 'takeaway',
+            'subtotal_minor' => 2000000,
+            'tax_minor' => 0,
+            'total_minor' => 2000000,
+            'payment_status' => 'paid',
+            'payment_method' => 'mpesa',
+            'status' => 'completed',
+        ]);
+        $grocOrder->created_at = Carbon::create(2026, 12, 4, 15, 0, 0, 'Africa/Dar_es_Salaam')->utc();
+        $grocOrder->save();
+        PosOrderItem::create([
+            'pos_order_id' => $grocOrder->id,
+            'pos_item_id' => $marketItem->id,
+            'item_name' => $marketItem->name,
+            'unit_price_minor' => 500000,
+            'quantity' => 4,
+            'total_minor' => 2000000,
+        ]);
+
+        // Operating Expense on 2026-12-02: TZS 12,000
+        Expense::create([
+            'tenant_id' => $tenant->id,
+            'property_id' => $property->id,
+            'created_by' => $owner->id,
+            'expense_number' => 'EXP-100',
+            'title' => 'Kitchen Gas Refill',
+            'category' => 'utilities',
+            'amount_minor' => 1200000,
+            'payment_method' => 'cash',
+            'expense_date' => '2026-12-02',
+            'status' => 'approved',
+        ]);
+
+        // Total Rev = 80,000 | COGS = 28,000 | Gross Profit = 52,000 | Exp = 12,000 | Net Profit = 40,000
+        $preview = $this->actingAs($superAdmin)->postJson(route('saas-admin.sms.owner-report.preview'), [
+            'tenant_id' => $tenant->id,
+            'start_date' => '2026-12-01',
+            'end_date' => '2026-12-04',
+        ]);
+
+        $preview->assertOk()
+            ->assertJsonPath('start_date', '2026-12-01')
+            ->assertJsonPath('end_date', '2026-12-04')
+            ->assertJsonPath('days_count', 4)
+            ->assertJsonPath('period_context_id', '2026-12-01_to_2026-12-04')
+            ->assertJsonPath('metrics.revenue.totalGrossFormatted', '80,000')
+            ->assertJsonPath('metrics.revenue.cogsFormatted', '28,000')
+            ->assertJsonPath('metrics.revenue.grossProfitFormatted', '52,000')
+            ->assertJsonPath('metrics.revenue.expensesFormatted', '12,000')
+            ->assertJsonPath('metrics.revenue.netProfitFormatted', '40,000')
+            ->assertJsonPath('metrics.revenue.isNetLoss', false)
+            ->assertJsonPath('metrics.grocery.lowStockCount', 1)
+            ->assertJsonPath('metrics.housekeeping.dirty', 1);
+
+        $smsText = $preview->json('sms_text');
+        $this->assertStringContainsString('EXECUTIVE REPORT: Kilimanjaro Grand', $smsText);
+        $this->assertStringContainsString('Period: 01/12/2026 - 04/12/2026 (4d)', $smsText);
+        $this->assertStringContainsString('-Gross Profit: 52,000 (65%)', $smsText);
+        $this->assertStringContainsString('-Net Profit: 40,000 (50%)', $smsText);
+        $this->assertStringContainsString('1 low stock', $smsText);
+        $this->assertStringContainsString('Rev +60% vs prior 4d', $smsText);
+
+        // Dispatch via sendOwnerReportSms for the date range
+        $sendRes = $this->actingAs($superAdmin)->post(route('saas-admin.sms.owner-report.send'), [
+            'send_to_all' => false,
+            'tenant_id' => $tenant->id,
+            'start_date' => '2026-12-01',
+            'end_date' => '2026-12-04',
+            'billing_mode' => 'master_only',
+        ]);
+
+        $sendRes->assertRedirect();
+        $sendRes->assertSessionHas('success');
+
+        $this->assertDatabaseHas('sms_messages', [
+            'tenant_id' => $tenant->id,
+            'recipient_phone' => '+255754999000',
+            'context_type' => 'owner_daily_report',
+            'context_id' => '2026-12-01_to_2026-12-04',
+            'status' => 'sent',
+        ]);
     }
 
     public function test_super_admin_sends_owner_report_sms_via_wallet_and_master_fallback(): void

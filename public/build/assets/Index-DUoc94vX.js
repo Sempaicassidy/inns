@@ -1,0 +1,1 @@
+import{n as e,r as t}from"./app-DcX0XITa.js";import{t as n}from"./AuthenticatedLayout-C8yjZ6s-.js";import{t as r}from"./RoomAvailabilityCalendar-Qg_UJGUM.js";var i=e();function a(e){return(0,i.jsxs)(n,{children:[(0,i.jsx)(t,{title:`Room Availability Matrix - THE INNS`}),(0,i.jsx)(r,{...e})]})}export{a as default};

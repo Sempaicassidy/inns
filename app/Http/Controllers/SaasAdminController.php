@@ -41,6 +41,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -1280,44 +1281,50 @@ class SaasAdminController extends Controller
             }
 
             // Detect provider and fetch live balance
-            $activeKey = $updateData['api_token'] ?? ($updateData['password'] ?? $provider->api_token);
+            $activeKey = $updateData['api_token']
+                ?? ($updateData['password']
+                ?? ($provider->api_token ?: ($provider->password ?: config('darsms.api_key', env('DARSMS_API_KEY')))));
             $baseUrl = strtolower($validated['base_url']);
 
             if (str_contains($baseUrl, 'darsms.co.tz') || strtolower($validated['sender_id']) === 'darsms') {
                 $updateData['provider_name'] = 'DarSMS';
-                try {
-                    $http = Http::timeout(10);
-                    if (! filter_var(config('swalasms.verify_tls', true), FILTER_VALIDATE_BOOLEAN)) {
-                        $http = $http->withoutVerifying();
-                    }
-                    $balRes = $http
-                        ->withHeaders([
-                            'X-API-Key' => $activeKey,
-                            'Accept' => 'application/json',
-                        ])
-                        ->get(rtrim($validated['base_url'], '/').'/integrations/balance');
+                if (! empty($activeKey)) {
+                    try {
+                        $http = Http::timeout(10);
+                        if (! filter_var(config('swalasms.verify_tls', true), FILTER_VALIDATE_BOOLEAN)) {
+                            $http = $http->withoutVerifying();
+                        }
+                        $balRes = $http
+                            ->withHeaders([
+                                'X-API-Key' => $activeKey,
+                                'Accept' => 'application/json',
+                            ])
+                            ->get(rtrim($validated['base_url'], '/').'/integrations/balance');
 
-                    if ($balRes->successful() && isset($balRes->json()['data']['sms_balance'])) {
-                        $updateData['balance_credits_cached'] = (int) $balRes->json()['data']['sms_balance'];
-                        $updateData['balance_checked_at'] = now();
+                        if ($balRes->successful() && isset($balRes->json()['data']['sms_balance'])) {
+                            $updateData['balance_credits_cached'] = (int) $balRes->json()['data']['sms_balance'];
+                            $updateData['balance_checked_at'] = now();
+                        }
+                    } catch (\Throwable $e) {
                     }
-                } catch (\Throwable $e) {
                 }
             } elseif (str_contains($baseUrl, 'swalasms.com')) {
                 $updateData['provider_name'] = 'SwalaSMS';
-                try {
-                    $http = Http::timeout(10);
-                    if (! filter_var(config('swalasms.verify_tls', true), FILTER_VALIDATE_BOOLEAN)) {
-                        $http = $http->withoutVerifying();
+                if (! empty($activeKey)) {
+                    try {
+                        $http = Http::timeout(10);
+                        if (! filter_var(config('swalasms.verify_tls', true), FILTER_VALIDATE_BOOLEAN)) {
+                            $http = $http->withoutVerifying();
+                        }
+                        $balRes = $http
+                            ->withToken($activeKey)
+                            ->get(rtrim($validated['base_url'], '/').'/v1/balance');
+                        if ($balRes->successful() && isset($balRes->json()['data']['balance'])) {
+                            $updateData['balance_credits_cached'] = (int) $balRes->json()['data']['balance'];
+                            $updateData['balance_checked_at'] = now();
+                        }
+                    } catch (\Throwable $e) {
                     }
-                    $balRes = $http
-                        ->withToken($activeKey)
-                        ->get(rtrim($validated['base_url'], '/').'/v1/balance');
-                    if ($balRes->successful() && isset($balRes->json()['data']['balance'])) {
-                        $updateData['balance_credits_cached'] = (int) $balRes->json()['data']['balance'];
-                        $updateData['balance_checked_at'] = now();
-                    }
-                } catch (\Throwable $e) {
                 }
             }
 
@@ -1350,22 +1357,30 @@ class SaasAdminController extends Controller
     }
 
     /**
-     * Preview / Generate an Owner Daily Executive Report SMS for a Tenant.
+     * Preview / Generate an Owner Executive Report SMS (single day or date range) for a Tenant.
      */
     public function previewOwnerReportSms(Request $request, ManagerNotificationService $notificationService): JsonResponse
     {
         $validated = $request->validate([
             'tenant_id' => 'required|exists:tenants,id',
+            'start_date' => 'nullable|date',
+            'end_date' => 'nullable|date',
             'report_date' => 'nullable|date',
         ]);
 
         $tenant = Tenant::with('smsWallet')->findOrFail($validated['tenant_id']);
         $tz = 'Africa/Dar_es_Salaam';
-        $reportDate = ! empty($validated['report_date'])
-            ? Carbon::parse($validated['report_date'], $tz)
-            : Carbon::now($tz)->subDay();
+        $startRaw = $validated['start_date'] ?? $validated['report_date'] ?? null;
+        $endRaw = $validated['end_date'] ?? $startRaw;
 
-        $report = $notificationService->buildOwnerDailySmsReport($tenant, null, $reportDate);
+        $startDate = ! empty($startRaw)
+            ? Carbon::parse($startRaw, $tz)
+            : Carbon::now($tz)->subDay();
+        $endDate = ! empty($endRaw)
+            ? Carbon::parse($endRaw, $tz)
+            : $startDate->copy();
+
+        $report = $notificationService->buildOwnerDailySmsReport($tenant, null, $startDate, $endDate);
         $report['wallet_balance'] = (int) ($tenant->smsWallet?->balance_credits ?? 0);
         $report['wallet_status'] = $tenant->smsWallet?->status ?? 'inactive';
 
@@ -1373,24 +1388,43 @@ class SaasAdminController extends Controller
     }
 
     /**
-     * Generate and dispatch Owner Daily Executive Report SMS to one Tenant or all Active Tenants.
+     * Generate and dispatch Owner Executive Report SMS (single day or date range) to one Tenant or all Active Tenants.
      */
     public function sendOwnerReportSms(Request $request, ManagerNotificationService $notificationService): RedirectResponse
     {
         $validated = $request->validate([
             'send_to_all' => 'nullable|boolean',
             'tenant_id' => 'required_without:send_to_all|nullable|exists:tenants,id',
+            'start_date' => 'nullable|date',
+            'end_date' => 'nullable|date',
             'report_date' => 'nullable|date',
             'phone' => 'nullable|string|max:40',
-            'custom_message' => 'nullable|string|max:1000',
+            'custom_message' => 'nullable|string|max:1200',
             'billing_mode' => 'nullable|in:wallet_with_master_fallback,wallet_only,master_only',
         ]);
 
         $tz = 'Africa/Dar_es_Salaam';
-        $reportDate = ! empty($validated['report_date'])
-            ? Carbon::parse($validated['report_date'], $tz)
+        $startRaw = $validated['start_date'] ?? $validated['report_date'] ?? null;
+        $endRaw = $validated['end_date'] ?? $startRaw;
+
+        $startDate = ! empty($startRaw)
+            ? Carbon::parse($startRaw, $tz)
             : Carbon::now($tz)->subDay();
-        $reportDateStr = $reportDate->toDateString();
+        $endDate = ! empty($endRaw)
+            ? Carbon::parse($endRaw, $tz)
+            : $startDate->copy();
+
+        if ($endDate->lt($startDate)) {
+            [$startDate, $endDate] = [$endDate, $startDate];
+        }
+
+        $periodContextStr = $startDate->toDateString() === $endDate->toDateString()
+            ? $startDate->toDateString()
+            : $startDate->toDateString().'_to_'.$endDate->toDateString();
+        $periodLabel = $startDate->toDateString() === $endDate->toDateString()
+            ? $startDate->format('d/m/Y')
+            : $startDate->format('d/m/Y').' - '.$endDate->format('d/m/Y');
+
         $billingMode = $validated['billing_mode'] ?? 'wallet_with_master_fallback';
         $sendToAll = (bool) ($validated['send_to_all'] ?? false);
         $userId = $request->user()?->id;
@@ -1402,7 +1436,7 @@ class SaasAdminController extends Controller
             $errors = [];
 
             foreach ($tenants as $tenant) {
-                $report = $notificationService->buildOwnerDailySmsReport($tenant, null, $reportDate);
+                $report = $notificationService->buildOwnerDailySmsReport($tenant, null, $startDate, $endDate);
                 $phones = $report['owner']['phones'] ?? [];
 
                 if (empty($phones)) {
@@ -1417,7 +1451,7 @@ class SaasAdminController extends Controller
                     sentByUserId: $userId,
                     billingMode: $billingMode,
                     contextType: 'owner_daily_report',
-                    reportDateStr: $reportDateStr
+                    reportDateStr: $periodContextStr
                 );
 
                 if ($res['success']) {
@@ -1428,7 +1462,7 @@ class SaasAdminController extends Controller
             }
 
             if ($sentCount > 0) {
-                $summary = "Owner report SMS dispatched to {$sentCount} tenant(s) for {$reportDateStr}.";
+                $summary = "Executive report SMS dispatched to {$sentCount} tenant(s) for {$periodLabel}.";
                 if ($skippedCount > 0) {
                     $summary .= " ({$skippedCount} skipped without owner phone)";
                 }
@@ -1445,7 +1479,7 @@ class SaasAdminController extends Controller
         }
 
         $tenant = Tenant::findOrFail($validated['tenant_id']);
-        $report = $notificationService->buildOwnerDailySmsReport($tenant, null, $reportDate);
+        $report = $notificationService->buildOwnerDailySmsReport($tenant, null, $startDate, $endDate);
         $message = ! empty($validated['custom_message']) ? trim($validated['custom_message']) : $report['sms_text'];
 
         $phones = ! empty($validated['phone'])
@@ -1463,7 +1497,7 @@ class SaasAdminController extends Controller
             sentByUserId: $userId,
             billingMode: $billingMode,
             contextType: 'owner_daily_report',
-            reportDateStr: $reportDateStr
+            reportDateStr: $periodContextStr
         );
 
         if ($result['success']) {

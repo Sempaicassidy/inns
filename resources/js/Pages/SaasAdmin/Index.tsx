@@ -657,23 +657,38 @@ export default function SaasAdminDashboard({
         tenant_id: string;
         tenant_name: string;
         report_date: string;
+        start_date: string;
+        end_date: string;
+        days_count: number;
         report_date_display: string;
         timezone: string;
+        business_comment?: string;
         owner: {
             owner_name: string | null;
             phones: string[];
             source: string | null;
         };
         metrics: {
-            rooms: { total: number; occupied: number; occupancyRate: number };
+            rooms: { total: number; occupied: number; occupancyRate: number; checkIns: number; checkOuts: number; reservationsInRange: number };
+            housekeeping?: { clean: number; dirty: number; maintenance: number };
             revenue: {
                 roomFormatted: string;
                 restaurantFormatted: string;
                 groceryFormatted: string;
                 totalGrossFormatted: string;
+                cogsFormatted?: string;
+                grossProfitFormatted?: string;
+                grossMarginPct?: number;
+                expensesFormatted?: string;
+                netProfitFormatted?: string;
+                isNetLoss?: boolean;
+                netMarginPct?: number;
+                openDueFormatted?: string;
+                cashFormatted?: string;
+                digitalFormatted?: string;
             };
             restaurant: { ordersCount: number };
-            grocery: { ordersCount: number };
+            grocery: { ordersCount: number; lowStockCount?: number };
         };
         sms_text: string;
         characters: number;
@@ -743,7 +758,8 @@ export default function SaasAdminDashboard({
     const ownerReportForm = useForm({
         send_to_all: false,
         tenant_id: '',
-        report_date: owner_report_schedule?.default_date || '',
+        start_date: owner_report_schedule?.default_date || '',
+        end_date: owner_report_schedule?.default_date || '',
         phone: '',
         custom_message: '',
         billing_mode: 'wallet_with_master_fallback' as 'wallet_with_master_fallback' | 'wallet_only' | 'master_only',
@@ -953,22 +969,38 @@ export default function SaasAdminDashboard({
         });
     };
 
-    const fetchOwnerReportPreview = async (tenantId: string, reportDate: string) => {
+    const getEatDateString = (offsetDays = 0): string => {
+        const eatNowStr = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Africa/Dar_es_Salaam',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+        }).format(new Date());
+        const [y, m, d] = eatNowStr.split('-').map(Number);
+        const utcDt = new Date(Date.UTC(y, m - 1, d + offsetDays));
+        return utcDt.toISOString().slice(0, 10);
+    };
+
+    const fetchOwnerReportPreview = async (tenantId: string, startDate: string, endDate?: string) => {
         if (!tenantId) {
             return;
         }
+        const effStart = startDate || owner_report_schedule?.default_date || getEatDateString(-1);
+        const effEnd = endDate || effStart;
         setOwnerReportPreviewLoading(true);
         try {
             const response = await axios.post(route('saas-admin.sms.owner-report.preview'), {
                 tenant_id: tenantId,
-                report_date: reportDate || owner_report_schedule?.default_date || undefined,
+                start_date: effStart,
+                end_date: effEnd,
             });
             const data = response.data;
             setOwnerReportPreview(data);
             ownerReportForm.setData((prev) => ({
                 ...prev,
                 tenant_id: data.tenant_id,
-                report_date: data.report_date,
+                start_date: data.start_date || effStart,
+                end_date: data.end_date || effEnd,
                 phone: data.owner?.phones?.[0] || '',
                 custom_message: data.sms_text || '',
             }));
@@ -979,18 +1011,42 @@ export default function SaasAdminDashboard({
         }
     };
 
+    const applyOwnerReportPreset = (preset: 'yesterday' | 'today' | 'last7' | 'month') => {
+        let start = getEatDateString(-1);
+        let end = start;
+        if (preset === 'today') {
+            start = getEatDateString(0);
+            end = start;
+        } else if (preset === 'last7') {
+            end = getEatDateString(0);
+            start = getEatDateString(-6);
+        } else if (preset === 'month') {
+            end = getEatDateString(0);
+            start = `${end.slice(0, 8)}01`;
+        }
+        ownerReportForm.setData((prev) => ({
+            ...prev,
+            start_date: start,
+            end_date: end,
+        }));
+        if (!ownerReportForm.data.send_to_all && ownerReportForm.data.tenant_id) {
+            fetchOwnerReportPreview(ownerReportForm.data.tenant_id, start, end);
+        }
+    };
+
     const openOwnerReportModal = (tenantId?: string) => {
         const targetId = tenantId || tenants.find((t) => t.is_active)?.id || tenants[0]?.id || '';
-        const defaultDate = owner_report_schedule?.default_date || '';
+        const defaultDate = owner_report_schedule?.default_date || getEatDateString(-1);
         ownerReportForm.setData((prev) => ({
             ...prev,
             send_to_all: false,
             tenant_id: targetId,
-            report_date: defaultDate,
+            start_date: defaultDate,
+            end_date: defaultDate,
         }));
         setShowOwnerReportSmsModal(true);
         if (targetId) {
-            fetchOwnerReportPreview(targetId, defaultDate);
+            fetchOwnerReportPreview(targetId, defaultDate, defaultDate);
         }
     };
 
@@ -2421,7 +2477,7 @@ export default function SaasAdminDashboard({
                                 <div>
                                     <span className="text-[11px] text-slate-500 block font-semibold">Available Master Credits</span>
                                     <span className="text-2xl font-black text-slate-900 font-mono">
-                                        {new Intl.NumberFormat('en-TZ').format(sms_provider?.balance || 148500)}
+                                        {new Intl.NumberFormat('en-TZ').format(sms_provider?.balance ?? 0)}
                                     </span>
                                 </div>
                                 <button
@@ -4397,9 +4453,9 @@ export default function SaasAdminDashboard({
                     <div className="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl border border-slate-100 my-8">
                         <div className="flex items-center justify-between pb-4 border-b border-slate-100">
                             <div>
-                                <h3 className="font-extrabold text-base text-slate-900">Generate &amp; Send Owner Daily Report SMS</h3>
+                                <h3 className="font-extrabold text-base text-slate-900">Generate &amp; Send Executive Owner Report SMS</h3>
                                 <p className="text-xs text-slate-500">
-                                    Auto-aggregates Room, Restaurant POS, and Super/Mini Market revenue + live occupancy
+                                    Full departmental P&amp;L by date range (Rooms, Housekeeping, Restaurant, Market, COGS, Gross &amp; Net Profit)
                                 </p>
                             </div>
                             <button
@@ -4419,7 +4475,11 @@ export default function SaasAdminDashboard({
                                     onClick={() => {
                                         ownerReportForm.setData('send_to_all', false);
                                         if (ownerReportForm.data.tenant_id) {
-                                            fetchOwnerReportPreview(ownerReportForm.data.tenant_id, ownerReportForm.data.report_date);
+                                            fetchOwnerReportPreview(
+                                                ownerReportForm.data.tenant_id,
+                                                ownerReportForm.data.start_date,
+                                                ownerReportForm.data.end_date,
+                                            );
                                         }
                                     }}
                                     className={`py-2 px-3 rounded-lg font-bold transition cursor-pointer ${
@@ -4443,7 +4503,7 @@ export default function SaasAdminDashboard({
                                 </button>
                             </div>
 
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div className="space-y-3">
                                 {!ownerReportForm.data.send_to_all && (
                                     <div>
                                         <label className="font-bold text-slate-700 block mb-1">Select Tenant *</label>
@@ -4452,7 +4512,11 @@ export default function SaasAdminDashboard({
                                             onChange={(e) => {
                                                 const newId = e.target.value;
                                                 ownerReportForm.setData('tenant_id', newId);
-                                                fetchOwnerReportPreview(newId, ownerReportForm.data.report_date);
+                                                fetchOwnerReportPreview(
+                                                    newId,
+                                                    ownerReportForm.data.start_date,
+                                                    ownerReportForm.data.end_date,
+                                                );
                                             }}
                                             className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white"
                                         >
@@ -4465,35 +4529,98 @@ export default function SaasAdminDashboard({
                                     </div>
                                 )}
 
-                                <div className={ownerReportForm.data.send_to_all ? 'sm:col-span-2' : ''}>
-                                    <label className="font-bold text-slate-700 block mb-1">
-                                        Report Business Date ({owner_report_schedule?.timezone || 'Africa/Dar_es_Salaam'}) *
-                                    </label>
-                                    <div className="flex items-center gap-2">
-                                        <input
-                                            type="date"
-                                            required
-                                            value={ownerReportForm.data.report_date}
-                                            onChange={(e) => {
-                                                const newDate = e.target.value;
-                                                ownerReportForm.setData('report_date', newDate);
-                                                if (!ownerReportForm.data.send_to_all && ownerReportForm.data.tenant_id) {
-                                                    fetchOwnerReportPreview(ownerReportForm.data.tenant_id, newDate);
-                                                }
-                                            }}
-                                            className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono font-bold"
-                                        />
+                                <div>
+                                    <div className="flex items-center justify-between flex-wrap gap-2 mb-1.5">
+                                        <label className="font-bold text-slate-700">
+                                            Report Date Range ({owner_report_schedule?.timezone || 'Africa/Dar_es_Salaam'}) *
+                                        </label>
+                                        <div className="flex items-center gap-1 flex-wrap">
+                                            {[
+                                                { key: 'yesterday', label: 'Yesterday' },
+                                                { key: 'today', label: 'Today' },
+                                                { key: 'last7', label: 'Last 7 Days' },
+                                                { key: 'month', label: 'This Month' },
+                                            ].map((preset) => (
+                                                <button
+                                                    key={preset.key}
+                                                    type="button"
+                                                    onClick={() =>
+                                                        applyOwnerReportPreset(
+                                                            preset.key as 'yesterday' | 'today' | 'last7' | 'month',
+                                                        )
+                                                    }
+                                                    className="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-emerald-100 hover:text-emerald-800 text-slate-600 text-[10px] font-bold transition cursor-pointer"
+                                                >
+                                                    {preset.label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 items-center">
+                                        <div className="sm:col-span-2">
+                                            <span className="text-[10px] text-slate-400 block mb-0.5">From Date</span>
+                                            <input
+                                                type="date"
+                                                required
+                                                value={ownerReportForm.data.start_date}
+                                                onChange={(e) => {
+                                                    const newStart = e.target.value;
+                                                    const adjustedEnd =
+                                                        ownerReportForm.data.end_date && ownerReportForm.data.end_date < newStart
+                                                            ? newStart
+                                                            : ownerReportForm.data.end_date || newStart;
+                                                    ownerReportForm.setData((prev) => ({
+                                                        ...prev,
+                                                        start_date: newStart,
+                                                        end_date: adjustedEnd,
+                                                    }));
+                                                    if (!ownerReportForm.data.send_to_all && ownerReportForm.data.tenant_id) {
+                                                        fetchOwnerReportPreview(ownerReportForm.data.tenant_id, newStart, adjustedEnd);
+                                                    }
+                                                }}
+                                                className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono font-bold"
+                                            />
+                                        </div>
+                                        <div className="sm:col-span-2">
+                                            <span className="text-[10px] text-slate-400 block mb-0.5">To Date</span>
+                                            <input
+                                                type="date"
+                                                required
+                                                min={ownerReportForm.data.start_date || undefined}
+                                                value={ownerReportForm.data.end_date}
+                                                onChange={(e) => {
+                                                    const newEnd = e.target.value;
+                                                    ownerReportForm.setData('end_date', newEnd);
+                                                    if (!ownerReportForm.data.send_to_all && ownerReportForm.data.tenant_id) {
+                                                        fetchOwnerReportPreview(
+                                                            ownerReportForm.data.tenant_id,
+                                                            ownerReportForm.data.start_date,
+                                                            newEnd,
+                                                        );
+                                                    }
+                                                }}
+                                                className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono font-bold"
+                                            />
+                                        </div>
                                         {!ownerReportForm.data.send_to_all && (
-                                            <button
-                                                type="button"
-                                                onClick={() => fetchOwnerReportPreview(ownerReportForm.data.tenant_id, ownerReportForm.data.report_date)}
-                                                disabled={ownerReportPreviewLoading}
-                                                title="Refresh generated report data"
-                                                className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold flex items-center gap-1 cursor-pointer shrink-0"
-                                            >
-                                                <RefreshCw className={`w-3.5 h-3.5 ${ownerReportPreviewLoading ? 'animate-spin' : ''}`} />
-                                                <span>Regenerate</span>
-                                            </button>
+                                            <div className="pt-3.5">
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        fetchOwnerReportPreview(
+                                                            ownerReportForm.data.tenant_id,
+                                                            ownerReportForm.data.start_date,
+                                                            ownerReportForm.data.end_date,
+                                                        )
+                                                    }
+                                                    disabled={ownerReportPreviewLoading}
+                                                    title="Refresh generated report data"
+                                                    className="w-full px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold flex items-center justify-center gap-1 cursor-pointer"
+                                                >
+                                                    <RefreshCw className={`w-3.5 h-3.5 ${ownerReportPreviewLoading ? 'animate-spin' : ''}`} />
+                                                    <span>Refresh</span>
+                                                </button>
+                                            </div>
                                         )}
                                     </div>
                                 </div>
@@ -4501,27 +4628,30 @@ export default function SaasAdminDashboard({
 
                             {!ownerReportForm.data.send_to_all ? (
                                 <>
-                                    {/* Live Aggregated Financial & Occupancy Snapshot */}
+                                    {/* Live Aggregated Financial P&L & Departmental Snapshot */}
                                     <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
                                         {ownerReportPreviewLoading ? (
                                             <div className="py-4 text-center text-slate-500 font-semibold">
-                                                Generating live report preview...
+                                                Generating live executive report preview...
                                             </div>
                                         ) : ownerReportPreview ? (
                                             <div className="space-y-2.5">
-                                                <div className="flex items-center justify-between text-[11px]">
+                                                <div className="flex items-center justify-between text-[11px] flex-wrap gap-1">
                                                     <span className="font-bold text-slate-700">
-                                                        {ownerReportPreview.tenant_name} &bull; {ownerReportPreview.report_date_display}
+                                                        {ownerReportPreview.tenant_name} &bull; {ownerReportPreview.report_date_display} ({ownerReportPreview.days_count}d)
                                                     </span>
                                                     <span className="text-slate-500 font-mono">
                                                         Tenant Wallet: <strong>{ownerReportPreview.wallet_balance} credits</strong> ({ownerReportPreview.wallet_status})
                                                     </span>
                                                 </div>
-                                                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                                                     <div className="bg-white rounded-xl p-2 border border-slate-100">
-                                                        <span className="text-[10px] text-slate-400 block">Occupancy</span>
-                                                        <span className="font-extrabold text-slate-900">
-                                                            {ownerReportPreview.metrics.rooms.occupied}/{ownerReportPreview.metrics.rooms.total} ({ownerReportPreview.metrics.rooms.occupancyRate}%)
+                                                        <span className="text-[10px] text-slate-400 block">Front Office &amp; HK</span>
+                                                        <span className="font-extrabold text-slate-900 block">
+                                                            Occ {ownerReportPreview.metrics.rooms.occupied}/{ownerReportPreview.metrics.rooms.total} ({ownerReportPreview.metrics.rooms.occupancyRate}%)
+                                                        </span>
+                                                        <span className="text-[10px] text-slate-500">
+                                                            Clean {ownerReportPreview.metrics.housekeeping?.clean ?? 0} &bull; Dirty {ownerReportPreview.metrics.housekeeping?.dirty ?? 0}
                                                         </span>
                                                     </div>
                                                     <div className="bg-white rounded-xl p-2 border border-slate-100">
@@ -4529,30 +4659,85 @@ export default function SaasAdminDashboard({
                                                         <span className="font-extrabold text-blue-700 font-mono">
                                                             TZS {ownerReportPreview.metrics.revenue.roomFormatted}
                                                         </span>
+                                                        <span className="text-[10px] text-slate-500 block">
+                                                            In {ownerReportPreview.metrics.rooms.checkIns} &bull; Out {ownerReportPreview.metrics.rooms.checkOuts}
+                                                        </span>
                                                     </div>
                                                     <div className="bg-white rounded-xl p-2 border border-slate-100">
-                                                        <span className="text-[10px] text-slate-400 block">Restaurant POS</span>
+                                                        <span className="text-[10px] text-slate-400 block">Restaurant &amp; Bar</span>
                                                         <span className="font-extrabold text-amber-700 font-mono">
                                                             TZS {ownerReportPreview.metrics.revenue.restaurantFormatted}
                                                         </span>
+                                                        <span className="text-[10px] text-slate-500 block">
+                                                            {ownerReportPreview.metrics.restaurant.ordersCount} orders
+                                                        </span>
                                                     </div>
                                                     <div className="bg-white rounded-xl p-2 border border-slate-100">
-                                                        <span className="text-[10px] text-slate-400 block">Market POS</span>
+                                                        <span className="text-[10px] text-slate-400 block">Supermarket &amp; Store</span>
                                                         <span className="font-extrabold text-purple-700 font-mono">
                                                             TZS {ownerReportPreview.metrics.revenue.groceryFormatted}
                                                         </span>
+                                                        <span className="text-[10px] text-slate-500 block">
+                                                            {ownerReportPreview.metrics.grocery.ordersCount} sales &bull; {ownerReportPreview.metrics.grocery.lowStockCount ?? 0} low stock
+                                                        </span>
                                                     </div>
-                                                    <div className="bg-emerald-50 rounded-xl p-2 border border-emerald-200 col-span-2 sm:col-span-1">
-                                                        <span className="text-[10px] text-emerald-700 font-bold block">Gross Total</span>
-                                                        <span className="font-black text-emerald-800 font-mono">
+                                                </div>
+
+                                                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                                                    <div className="bg-white rounded-xl p-2 border border-slate-100">
+                                                        <span className="text-[10px] text-slate-400 block">Total Revenue</span>
+                                                        <span className="font-black text-slate-900 font-mono">
                                                             TZS {ownerReportPreview.metrics.revenue.totalGrossFormatted}
+                                                        </span>
+                                                    </div>
+                                                    <div className="bg-white rounded-xl p-2 border border-slate-100">
+                                                        <span className="text-[10px] text-slate-400 block">Cost of Sales</span>
+                                                        <span className="font-bold text-slate-700 font-mono">
+                                                            TZS {ownerReportPreview.metrics.revenue.cogsFormatted ?? '0'}
+                                                        </span>
+                                                    </div>
+                                                    <div className="bg-sky-50 rounded-xl p-2 border border-sky-200">
+                                                        <span className="text-[10px] text-sky-700 font-bold block">Gross Profit</span>
+                                                        <span className="font-black text-sky-900 font-mono">
+                                                            TZS {ownerReportPreview.metrics.revenue.grossProfitFormatted ?? ownerReportPreview.metrics.revenue.totalGrossFormatted}
+                                                        </span>
+                                                        <span className="text-[10px] text-sky-700 block">
+                                                            Margin {ownerReportPreview.metrics.revenue.grossMarginPct ?? 100}%
+                                                        </span>
+                                                    </div>
+                                                    <div className="bg-white rounded-xl p-2 border border-slate-100">
+                                                        <span className="text-[10px] text-slate-400 block">Expenses / Due</span>
+                                                        <span className="font-bold text-rose-700 font-mono block">
+                                                            Exp {ownerReportPreview.metrics.revenue.expensesFormatted ?? '0'}
+                                                        </span>
+                                                        <span className="text-[10px] text-slate-500 font-mono">
+                                                            Due {ownerReportPreview.metrics.revenue.openDueFormatted ?? '0'}
+                                                        </span>
+                                                    </div>
+                                                    <div className={`rounded-xl p-2 border col-span-2 sm:col-span-1 ${
+                                                        ownerReportPreview.metrics.revenue.isNetLoss
+                                                            ? 'bg-rose-50 border-rose-200'
+                                                            : 'bg-emerald-50 border-emerald-200'
+                                                    }`}>
+                                                        <span className={`text-[10px] font-bold block ${
+                                                            ownerReportPreview.metrics.revenue.isNetLoss ? 'text-rose-700' : 'text-emerald-700'
+                                                        }`}>
+                                                            {ownerReportPreview.metrics.revenue.isNetLoss ? 'Net Loss' : 'Net Profit'}
+                                                        </span>
+                                                        <span className={`font-black font-mono ${
+                                                            ownerReportPreview.metrics.revenue.isNetLoss ? 'text-rose-800' : 'text-emerald-800'
+                                                        }`}>
+                                                            {ownerReportPreview.metrics.revenue.isNetLoss ? '-' : ''}TZS {ownerReportPreview.metrics.revenue.netProfitFormatted ?? ownerReportPreview.metrics.revenue.totalGrossFormatted}
+                                                        </span>
+                                                        <span className="text-[10px] text-slate-500 block">
+                                                            {ownerReportPreview.metrics.revenue.netMarginPct ?? 0}% net
                                                         </span>
                                                     </div>
                                                 </div>
                                             </div>
                                         ) : (
                                             <div className="py-3 text-center text-slate-400">
-                                                Select a tenant to preview the daily executive summary.
+                                                Select a tenant to preview the executive summary.
                                             </div>
                                         )}
                                     </div>
@@ -4598,13 +4783,16 @@ export default function SaasAdminDashboard({
                                             <label className="font-bold text-slate-700">Generated SMS Message *</label>
                                             <span className="text-[10px] font-mono text-slate-500">
                                                 {ownerReportForm.data.custom_message.length} chars &bull;{' '}
-                                                {Math.max(1, Math.ceil(ownerReportForm.data.custom_message.length / 160))} SMS segment(s)
+                                                {ownerReportForm.data.custom_message.length <= 160
+                                                    ? 1
+                                                    : Math.ceil(ownerReportForm.data.custom_message.length / 153)}{' '}
+                                                SMS segment(s)
                                             </span>
                                         </div>
                                         <textarea
                                             required={!ownerReportForm.data.send_to_all}
-                                            rows={5}
-                                            maxLength={640}
+                                            rows={8}
+                                            maxLength={1000}
                                             value={ownerReportForm.data.custom_message}
                                             onChange={(e) => ownerReportForm.setData('custom_message', e.target.value)}
                                             className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-[11px]"
@@ -4615,8 +4803,13 @@ export default function SaasAdminDashboard({
                                 <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-emerald-900 space-y-1.5">
                                     <p className="font-bold">Broadcast Mode: All Active Tenants</p>
                                     <p className="text-[11px] leading-relaxed">
-                                        The system will dynamically generate each active tenant&apos;s own revenue &amp; occupancy SMS for{' '}
-                                        <strong>{ownerReportForm.data.report_date}</strong> and dispatch it to each tenant&apos;s resolved Owner phone number (Owner profile first, falling back to Manager Notification phone numbers). Tenants without an owner phone will be listed as skipped.
+                                        The system will dynamically generate each active tenant&apos;s own Executive P&amp;L SMS for{' '}
+                                        <strong>
+                                            {ownerReportForm.data.start_date === ownerReportForm.data.end_date
+                                                ? ownerReportForm.data.start_date
+                                                : `${ownerReportForm.data.start_date} to ${ownerReportForm.data.end_date}`}
+                                        </strong>{' '}
+                                        and dispatch it to each tenant&apos;s resolved Owner phone number (Owner profile first, falling back to Manager Notification phone numbers). Tenants without an owner phone will be listed as skipped.
                                     </p>
                                 </div>
                             )}

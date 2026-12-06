@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\BusinessDate;
+use App\Models\MarketplaceListing;
 use App\Models\Property;
 use App\Models\Room;
 use App\Models\SaasContract;
@@ -27,6 +28,7 @@ use App\Models\User;
 use App\Models\WhatsAppLog;
 use App\Models\WhatsAppSetting;
 use App\Services\ManagerNotificationService;
+use App\Services\MarketplaceListingService;
 use App\Services\SaasContractService;
 use App\Services\SaasPaymentService;
 use App\Services\SaasQuotationService;
@@ -53,7 +55,8 @@ class SaasAdminController extends Controller
         protected SaasQuotationService $quotationService,
         protected SaasPaymentService $paymentService,
         protected SaasContractService $contractService,
-        protected TenantDataPurgeService $purgeService
+        protected TenantDataPurgeService $purgeService,
+        protected MarketplaceListingService $marketplaceListingService
     ) {}
 
     public function index(Request $request): Response
@@ -631,7 +634,9 @@ class SaasAdminController extends Controller
             'admin_password' => 'required|string|min:6',
         ]);
 
-        DB::transaction(function () use ($validated) {
+        $approvedBy = $request->user()->id;
+
+        DB::transaction(function () use ($validated, $approvedBy) {
             // 1. Create Tenant
             $tenant = Tenant::create([
                 'name' => $validated['name'],
@@ -673,9 +678,19 @@ class SaasAdminController extends Controller
 
             // Initialize business date
             BusinessDate::create([
+                'tenant_id' => $tenant->id,
                 'property_id' => $property->id,
                 'current_business_date' => Carbon::today(),
-                'state' => 'open',
+                'status' => 'open',
+            ]);
+
+            $this->marketplaceListingService->ensureForProperty($property, [
+                'is_published' => true,
+                'approval_status' => 'approved',
+                'approved_by' => $approvedBy,
+                'approved_at' => now(),
+                'online_booking_enabled' => true,
+                'instant_booking' => true,
             ]);
 
             // 3. Create Primary Administrator (Owner or General Manager)
@@ -733,6 +748,43 @@ class SaasAdminController extends Controller
                     'billing_cycle' => 'Monthly',
                 ]);
             }
+
+            // 7. Publish Property on Marketplace automatically
+            $baseSlug = Str::slug($property->name) ?: 'hotel';
+            $slug = $baseSlug;
+            $suffix = 1;
+            while (MarketplaceListing::withoutGlobalScopes()->where('slug', $slug)->exists()) {
+                $slug = $baseSlug.'-'.$suffix++;
+            }
+
+            MarketplaceListing::create([
+                'tenant_id' => $tenant->id,
+                'property_id' => $property->id,
+                'slug' => $slug,
+                'title' => $property->name,
+                'headline' => 'Hospitality & accommodation in '.$property->city,
+                'description' => 'Welcome to '.$property->name.' in '.$property->city.', Tanzania.',
+                'destination' => $property->city,
+                'city' => $property->city,
+                'country' => $property->country ?? 'Tanzania',
+                'property_category' => $property->property_type ?: 'hotel',
+                'star_rating' => 4.5,
+                'review_count' => 0,
+                'photos' => [
+                    'https://images.unsplash.com/photo-1566073771259-6a8506099945?w=800&auto=format&fit=crop&q=80',
+                ],
+                'amenities' => ['Free WiFi', 'Restaurant', 'Parking'],
+                'checkin_policy' => 'Check-in from 14:00. Valid national ID or passport required.',
+                'checkout_policy' => 'Check-out until 10:00 AM.',
+                'cancellation_policy' => 'flexible',
+                'is_published' => true,
+                'approval_status' => 'approved',
+                'online_booking_enabled' => true,
+                'instant_booking' => true,
+                'breakfast_included' => true,
+                'approved_by' => auth()->id(),
+                'approved_at' => now(),
+            ]);
         });
 
         return redirect()->back()->with('success', "Hotel '{$validated['name']}' onboarded successfully with database, property, GM user, SMS wallet, and subscription active.");
@@ -1460,6 +1512,7 @@ class SaasAdminController extends Controller
 
                 if (empty($phones)) {
                     $skippedCount++;
+
                     continue;
                 }
 

@@ -16,7 +16,6 @@ use Carbon\CarbonPeriod;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -42,9 +41,10 @@ class MarketplaceController extends Controller
         $checkOutUpcoming = now()->addDays(2)->toDateString();
 
         $featuredListings = MarketplaceListing::activeMarketplace()
+            ->whereHas('property', fn ($q) => $q->where('is_active', true))
             ->with(['property.roomTypes' => fn ($q) => $q->where('is_active', true)])
             ->orderByDesc('star_rating')
-            ->take(50)
+            ->orderBy('title')
             ->get()
             ->map(function ($listing) use ($checkInToday, $checkOutUpcoming) {
                 $minPrice = $listing->property->roomTypes->min('base_price_minor') ?? 10000000;

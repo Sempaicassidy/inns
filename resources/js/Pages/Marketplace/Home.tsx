@@ -64,6 +64,10 @@ interface Props {
     heroVideoUrl?: string | null;
 }
 
+const MIN_PRICE_RANGE = 50000;
+const MAX_PRICE_RANGE = 5000000;
+const DEFAULT_PRICE_RANGE = MAX_PRICE_RANGE;
+
 export default function Home({
     featuredListings = [],
     destinations = [],
@@ -266,8 +270,8 @@ export default function Home({
     const [rooms, setRooms] = useState(1);
 
     // Filter & Sort state for Stays section
-    const [selectedDestinationFilter, setSelectedDestinationFilter] = useState<string | null>('Zanzibar');
-    const [priceRange, setPriceRange] = useState<number>(500000);
+    const [selectedDestinationFilter, setSelectedDestinationFilter] = useState<string | null>(null);
+    const [priceRange, setPriceRange] = useState<number>(DEFAULT_PRICE_RANGE);
     const [selectedTypes, setSelectedTypes] = useState<string[]>([]);
     const [sortBy, setSortBy] = useState<string>('best_match');
     const [hasUserFiltered, setHasUserFiltered] = useState<boolean>(false);
@@ -338,8 +342,7 @@ export default function Home({
         return 0;
     });
 
-    // When not filtering, show exactly 4 stays (2 columns x 2 rows); when filtering, show all matching rows
-    const displayedHotels = hasUserFiltered ? filteredHotels : filteredHotels.slice(0, 4);
+    const displayedHotels = filteredHotels;
 
     // Wishlist simulation state
     const [wishlist, setWishlist] = useState<Record<string, boolean>>({});
@@ -886,12 +889,12 @@ export default function Home({
                                     <Filter className="w-4 h-4 text-[#D4AF37]" />
                                     <span>Filters</span>
                                 </div>
-                                {(hasUserFiltered || selectedDestinationFilter !== 'Zanzibar' || priceRange < 500000 || selectedTypes.length > 0) && (
+                                {(hasUserFiltered || selectedDestinationFilter !== null || priceRange < DEFAULT_PRICE_RANGE || selectedTypes.length > 0) && (
                                     <button
                                         type="button"
                                         onClick={() => {
-                                            setSelectedDestinationFilter('Zanzibar');
-                                            setPriceRange(500000);
+                                            setSelectedDestinationFilter(null);
+                                            setPriceRange(DEFAULT_PRICE_RANGE);
                                             setSelectedTypes([]);
                                             setSortBy('best_match');
                                             setHasUserFiltered(false);
@@ -971,12 +974,12 @@ export default function Home({
                                 </div>
                                 <div className="flex items-center justify-between text-[11px] text-slate-500 mb-2 font-medium">
                                     <span>{currency === 'USD' ? '$20' : 'TZS 50,000'}</span>
-                                    <span>{currency === 'USD' ? '$200+' : 'TZS 500,000+'}</span>
+                                    <span>{currency === 'USD' ? '$1,900+' : 'TZS 5,000,000+'}</span>
                                 </div>
                                 <input
                                     type="range"
-                                    min="50000"
-                                    max="500000"
+                                    min={MIN_PRICE_RANGE}
+                                    max={MAX_PRICE_RANGE}
                                     step="25000"
                                     value={priceRange}
                                     onChange={(e) => {
@@ -1038,7 +1041,7 @@ export default function Home({
                                 <p className="text-xs text-slate-500 mt-0.5">
                                     {hasUserFiltered
                                         ? `Showing ${displayedHotels.length} filtered hotel${displayedHotels.length === 1 ? '' : 's'} in ${selectedDestinationFilter || 'Tanzania'}`
-                                        : `Showing verified hotel inventory in ${selectedDestinationFilter || 'Zanzibar'}`}
+                                        : `Showing verified hotel inventory in ${selectedDestinationFilter || 'Tanzania'}`}
                                 </p>
                             </div>
 
@@ -1085,8 +1088,8 @@ export default function Home({
                                 <button
                                     type="button"
                                     onClick={() => {
-                                        setSelectedDestinationFilter('Zanzibar');
-                                        setPriceRange(500000);
+                                        setSelectedDestinationFilter(null);
+                                        setPriceRange(DEFAULT_PRICE_RANGE);
                                         setSelectedTypes([]);
                                         setSortBy('best_match');
                                         setHasUserFiltered(false);
@@ -1217,7 +1220,7 @@ export default function Home({
                                 <h4 className="font-serif font-bold text-base text-[#1E3A5F]">
                                     {hasUserFiltered
                                         ? `Showing ${displayedHotels.length} matching stays in ${selectedDestinationFilter || 'Tanzania'}`
-                                        : `Explore all stays in ${selectedDestinationFilter || 'Zanzibar'}`}
+                                        : `Explore all stays in ${selectedDestinationFilter || 'Tanzania'}`}
                                 </h4>
                                 <p className="text-xs text-slate-500 mt-0.5">
                                     {hasUserFiltered
@@ -1231,15 +1234,15 @@ export default function Home({
                                     <button
                                         type="button"
                                         onClick={() => {
-                                            setSelectedDestinationFilter('Zanzibar');
-                                            setPriceRange(500000);
+                                            setSelectedDestinationFilter(null);
+                                            setPriceRange(DEFAULT_PRICE_RANGE);
                                             setSelectedTypes([]);
                                             setSortBy('best_match');
                                             setHasUserFiltered(false);
                                         }}
                                         className="px-4 py-2.5 rounded-full border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition cursor-pointer"
                                     >
-                                        Show Default (2×2)
+                                        Reset to All Stays
                                     </button>
                                 )}
                                 <Link

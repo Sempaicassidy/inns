@@ -142,6 +142,8 @@ class MarketplaceListing extends Model
     {
         return $query->where('is_published', true)
             ->where('approval_status', 'approved')
-            ->where('online_booking_enabled', true);
+            ->where('online_booking_enabled', true)
+            ->whereHas('property', fn (Builder $propertyQuery) => $propertyQuery->where('is_active', true))
+            ->whereHas('tenant', fn (Builder $tenantQuery) => $tenantQuery->where('is_active', true));
     }
 }

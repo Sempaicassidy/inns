@@ -101,9 +101,13 @@ class HaulaSuperAdminMarketplaceController extends Controller
         $customers = MarketplaceCustomer::latest()->paginate(15, ['*'], 'customers_page');
 
         // 10. Section L: Audit Trail
-        $auditLogs = TenantAuditEvent::where('action', 'like', '%marketplace%')
-            ->orWhere('action', 'like', '%commission%')
-            ->orWhere('action', 'like', '%payout%')
+        $auditLogs = TenantAuditEvent::where('module', 'marketplace')
+            ->orWhere('action_type', 'like', '%marketplace%')
+            ->orWhere('action_type', 'like', '%commission%')
+            ->orWhere('action_type', 'like', '%payout%')
+            ->orWhere('description', 'like', '%marketplace%')
+            ->orWhere('description', 'like', '%commission%')
+            ->orWhere('description', 'like', '%payout%')
             ->latest()
             ->take(40)
             ->get();
